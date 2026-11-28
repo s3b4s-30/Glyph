@@ -92,6 +92,8 @@ pub struct IndiceSymSpell {
     indice_borrados: HashMap<String, Vec<IdTermino>>,
     /// Pares `(palabra_escrita_minusculas -> reemplazo_preferido)` aprendidos del usuario.
     reemplazos_aprendidos: HashMap<String, ReemplazoPersonal>,
+    /// Pares `(palabra_escrita_minusculas, correccion_rechazada_minusculas)` inhibidos.
+    rechazos_aprendidos: HashSet<(String, String)>,
 }
 
 impl IndiceSymSpell {
@@ -212,6 +214,8 @@ impl IndiceSymSpell {
 
         let frecuencia_efectiva = frecuencia.max(1);
         self.insertar_palabra(&destino_minusculas, frecuencia_efectiva);
+        self.rechazos_aprendidos
+            .remove(&(clave_origen.clone(), destino_minusculas.clone()));
 
         self.reemplazos_aprendidos
             .entry(clave_origen)
@@ -227,6 +231,32 @@ impl IndiceSymSpell {
                 palabra_preferida: destino_minusculas,
                 frecuencia: frecuencia_efectiva,
             });
+    }
+
+    /// Inhibe en memoria una corrección rechazada por el usuario para `palabra_escrita`.
+    pub fn registrar_rechazo_aprendido(&mut self, palabra_escrita: &str, correccion_rechazada: &str) {
+        let origen: String = palabra_escrita
+            .trim()
+            .chars()
+            .flat_map(char::to_lowercase)
+            .collect();
+        let rechazada: String = correccion_rechazada
+            .trim()
+            .chars()
+            .flat_map(char::to_lowercase)
+            .collect();
+
+        if origen.is_empty() || rechazada.is_empty() {
+            return;
+        }
+
+        if let Some(actual) = self.reemplazos_aprendidos.get(&origen) {
+            if actual.palabra_preferida == rechazada {
+                self.reemplazos_aprendidos.remove(&origen);
+            }
+        }
+
+        self.rechazos_aprendidos.insert((origen, rechazada));
     }
 
     /// Verifica si la palabra existe exactamente en el diccionario (insensible a
@@ -291,6 +321,13 @@ impl IndiceSymSpell {
             };
 
             if entrada.palabra_minusculas == escrita_minusculas {
+                continue;
+            }
+
+            if self.rechazos_aprendidos.contains(&(
+                escrita_minusculas.clone(),
+                entrada.palabra_minusculas.clone(),
+            )) {
                 continue;
             }
 

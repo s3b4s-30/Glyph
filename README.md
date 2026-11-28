@@ -14,4 +14,4 @@ Autocorrector de escritorio ultraligero, 100 % offline y no invasivo para Window
 - **`src/` y `src-tauri/src/main.rs`:** Interfaz bajo demanda en React + TypeScript, bandeja del sistema y sistema de temas (`src/themes/`).
 
 ## Estado
-**Fase 1 completada** (Esqueleto Tauri v2 en tres capas, geometría QWERTY para español, índice SymSpell en memoria y motor de decisión validados con pruebas unitarias). Próximo hito: **Fase 2** (persistencia adaptativa en SQLite, bigramas y portabilidad).
+**Fase 2 completada** (Núcleo multiplataforma completo con geometría QWERTY, índice SymSpell en memoria, persistencia adaptativa en SQLite, aprendizaje al deshacer/corregir, bigramas y exportación/importación portátil `.json`/`.sqlite`). Próximo hito: **Fase 3** (adaptadores nativos de sistema operativo en `platform/`).
