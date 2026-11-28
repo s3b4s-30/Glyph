@@ -1,6 +1,7 @@
 ﻿node_modules/
 dist/
 src-tauri/target/
+src-tauri/gen/schemas/
 *.log
 
 .env
@@ -23,6 +24,7 @@ personal_*.json
 .gemini/
 AGENTS.md
 CLAUDE.md
+GEMINI.md
 
 .DS_Store
 Thumbs.db

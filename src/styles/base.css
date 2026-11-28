@@ -1,0 +1,59 @@
+:root {
+  --glyph-fondo: rgba(22, 24, 29, 0.86);
+  --glyph-texto: #f3f4f6;
+  --glyph-texto-secundario: #9ca3af;
+  --glyph-borde: rgba(255, 255, 255, 0.12);
+  --glyph-acento: #60a5fa;
+  --glyph-opacidad: 0.92;
+  --glyph-desenfoque: 14px;
+  --glyph-redondeo: 10px;
+  --glyph-fuente: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI",
+    sans-serif;
+  --glyph-tamano-fuente: 13px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--glyph-texto);
+  font-family: var(--glyph-fuente);
+  font-size: var(--glyph-tamano-fuente);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.glyph-superficie {
+  background: var(--glyph-fondo);
+  opacity: var(--glyph-opacidad);
+  backdrop-filter: blur(var(--glyph-desenfoque));
+  border: 1px solid var(--glyph-borde);
+  border-radius: var(--glyph-redondeo);
+}
+
+.glyph-popup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+}
+
+.glyph-etiqueta-tab {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--glyph-borde);
+  color: var(--glyph-texto-secundario);
+}
+
+.glyph-panel-ajustes {
+  min-height: 100vh;
+  padding: 24px;
+}

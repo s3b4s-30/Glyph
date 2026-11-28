@@ -8,5 +8,10 @@ Autocorrector de escritorio ultraligero, 100 % offline y no invasivo para Window
 - **Memoria adaptativa local:** Aprende pares de reemplazo, frecuencias de palabras y bigramas en SQLite, con exportación e importación portátil.
 - **Apariencia personalizable:** Compatible con materiales nativos de ventana (vibrancia/Liquid Glass en macOS; Mica/Acrylic o modo sólido en Windows) y temas configurables.
 
+## Arquitectura en tres capas
+- **`src-tauri/src/core/`:** Núcleo 100 % multiplataforma en Rust puro (geometría de teclado QWERTY, búsqueda aproximada, motor de decisión para `Espacio` y `Tab`, bigramas y persistencia SQLite).
+- **`src-tauri/src/platform/`:** Adaptadores nativos por sistema operativo (`windows.rs` y `macos.rs`) desacoplados mediante rasgos comunes.
+- **`src/` y `src-tauri/src/main.rs`:** Interfaz bajo demanda en React + TypeScript, bandeja del sistema y sistema de temas (`src/themes/`).
+
 ## Estado
-En **Fase 0 / Fase 1** (Configuración del repositorio, aislamiento local y arquitectura base).
+**Fase 1 completada** (Esqueleto Tauri v2 en tres capas, geometría QWERTY para español, índice SymSpell en memoria y motor de decisión validados con pruebas unitarias). Próximo hito: **Fase 2** (persistencia adaptativa en SQLite, bigramas y portabilidad).

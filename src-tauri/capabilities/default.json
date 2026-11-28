@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permisos mínimos locales para las ventanas bajo demanda de Glyph",
+  "windows": ["ajustes", "popup-sugerencia"],
+  "permissions": ["core:default"]
+}
