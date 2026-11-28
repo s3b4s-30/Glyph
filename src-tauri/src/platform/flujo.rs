@@ -1,0 +1,382 @@
+//! Procesador de flujo de escritura que conecta los eventos ligeros del hook
+//! (`EventoTeclado`) con `core::MotorAutocorreccion` y `InyectorTexto`.
+//!
+//! Vive fuera del hilo del hook del sistema operativo para que toda consulta a
+//! SymSpell, SQLite e inyección de texto se ejecute sin añadir jamás latencia
+//! al callback nativo de teclado.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use crate::core::{
+    DecisionEspacio, ErrorNucleo, ModoSugerenciaTab, MotorAutocorreccion, SugerenciaTab,
+};
+
+use super::{ErrorPlataforma, EventoTeclado, InyectorTexto};
+
+const LONGITUD_MAXIMA_BUFER_PALABRA: usize = 64;
+
+/// Instrucción visual resultante tras procesar un evento de teclado.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActualizacionPopup {
+    /// El estado visual del mini-popup no requiere cambios.
+    SinCambios,
+    /// Mostrar o actualizar la sugerencia única aceptable con `Tab`.
+    Mostrar(SugerenciaTab),
+    /// Ocultar de inmediato el mini-popup.
+    Ocultar,
+}
+
+/// Errores combinados durante el procesamiento de un evento de escritura.
+#[derive(Debug, thiserror::Error)]
+pub enum ErrorFlujoTeclado {
+    #[error(transparent)]
+    Nucleo(#[from] ErrorNucleo),
+
+    #[error(transparent)]
+    Plataforma(#[from] ErrorPlataforma),
+}
+
+/// Ensambla el búfer de escritura en curso, coordina reemplazos e inyecciones y
+/// sincroniza de forma atómica (`AtomicBool`) si `Tab` debe interceptarse.
+pub struct ProcesadorFlujoTeclado {
+    bufer_actual: String,
+    sugerencia_visible: Option<SugerenciaTab>,
+    bandera_tab_activa: Arc<AtomicBool>,
+    caracteres_restantes_correccion: usize,
+}
+
+impl ProcesadorFlujoTeclado {
+    #[must_use]
+    pub fn nuevo(bandera_tab_activa: Arc<AtomicBool>) -> Self {
+        bandera_tab_activa.store(false, Ordering::Release);
+        Self {
+            bufer_actual: String::with_capacity(24),
+            sugerencia_visible: None,
+            bandera_tab_activa,
+            caracteres_restantes_correccion: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn bufer_actual(&self) -> &str {
+        &self.bufer_actual
+    }
+
+    #[must_use]
+    pub const fn sugerencia_visible(&self) -> Option<&SugerenciaTab> {
+        self.sugerencia_visible.as_ref()
+    }
+
+    /// Procesa un único `EventoTeclado` coordinando el motor lingüístico y el inyector nativo.
+    pub fn procesar_evento(
+        &mut self,
+        evento: EventoTeclado,
+        motor: &mut MotorAutocorreccion,
+        inyector: &dyn InyectorTexto,
+    ) -> Result<ActualizacionPopup, ErrorFlujoTeclado> {
+        match evento {
+            EventoTeclado::Caracter(c) => {
+                self.caracteres_restantes_correccion = 0;
+                if self.bufer_actual.chars().count() < LONGITUD_MAXIMA_BUFER_PALABRA {
+                    self.bufer_actual.push(c);
+                }
+                let nueva = motor.sugerir_tab(&self.bufer_actual)?;
+                Ok(self.actualizar_sugerencia(nueva))
+            }
+
+            EventoTeclado::Espacio => {
+                self.caracteres_restantes_correccion = 0;
+                if self.bufer_actual.is_empty() {
+                    let prediccion = motor.sugerir_tab("")?;
+                    return Ok(self.actualizar_sugerencia(prediccion));
+                }
+
+                let palabra = std::mem::take(&mut self.bufer_actual);
+                let resultado = motor.procesar_espacio(&palabra)?;
+
+                if let DecisionEspacio::Reemplazar {
+                    original,
+                    correccion,
+                    ..
+                } = resultado.decision
+                {
+                    // El espacio físico ya llegó a la aplicación activa: borramos palabra + espacio
+                    // e inyectamos la palabra corregida seguida de espacio en un solo lote.
+                    let total_a_borrar = original.chars().count() + 1;
+                    let texto_final = format!("{correccion} ");
+                    inyector.reemplazar_palabra(total_a_borrar, &texto_final)?;
+                    self.caracteres_restantes_correccion = texto_final.chars().count();
+                }
+
+                let prediccion_siguiente = motor.sugerir_tab("")?;
+                Ok(self.actualizar_sugerencia(prediccion_siguiente))
+            }
+
+            EventoTeclado::DelimitadorPuntuacion(_signo) => {
+                self.caracteres_restantes_correccion = 0;
+                if !self.bufer_actual.is_empty() {
+                    let palabra = std::mem::take(&mut self.bufer_actual);
+                    if motor.indice().contiene_palabra_exacta(&palabra) {
+                        let _ = motor.procesar_espacio(&palabra)?;
+                    }
+                }
+                motor.reiniciar_contexto()?;
+                Ok(self.actualizar_sugerencia(None))
+            }
+
+            EventoTeclado::Retroceso => {
+                if !self.bufer_actual.is_empty() {
+                    self.bufer_actual.pop();
+                    let sugerencia = if self.bufer_actual.is_empty() {
+                        None
+                    } else {
+                        motor.sugerir_tab(&self.bufer_actual)?
+                    };
+                    return Ok(self.actualizar_sugerencia(sugerencia));
+                }
+
+                if self.caracteres_restantes_correccion > 0 {
+                    let _ = motor.notificar_borrado_post_correccion()?;
+                    self.caracteres_restantes_correccion =
+                        self.caracteres_restantes_correccion.saturating_sub(1);
+                }
+
+                Ok(self.actualizar_sugerencia(None))
+            }
+
+            EventoTeclado::Suprimir => {
+                if self.caracteres_restantes_correccion > 0 {
+                    let _ = motor.notificar_borrado_post_correccion()?;
+                    self.caracteres_restantes_correccion = 0;
+                }
+                self.bufer_actual.clear();
+                Ok(self.actualizar_sugerencia(None))
+            }
+
+            EventoTeclado::DeshacerAtajo => {
+                self.caracteres_restantes_correccion = 0;
+                self.bufer_actual.clear();
+                let _ = motor.notificar_deshacer_atajo()?;
+                Ok(self.actualizar_sugerencia(None))
+            }
+
+            EventoTeclado::AceptarSugerenciaTab => {
+                self.caracteres_restantes_correccion = 0;
+                let Some(sugerencia) = self.sugerencia_visible.take() else {
+                    self.bandera_tab_activa.store(false, Ordering::Release);
+                    return Ok(ActualizacionPopup::Ocultar);
+                };
+                self.bandera_tab_activa.store(false, Ordering::Release);
+
+                match sugerencia.modo {
+                    ModoSugerenciaTab::CompletadoPalabraActual => {
+                        let escrito = std::mem::take(&mut self.bufer_actual);
+                        if let Some(sufijo_exacto) = sugerencia.texto.strip_prefix(&escrito) {
+                            inyector.insertar_texto(&format!("{sufijo_exacto} "))?;
+                        } else {
+                            // Si la palabra completada añade una tilde en el tramo ya escrito
+                            // (ej. "murcie" -> "murciélago"), reemplaza la palabra entera limpia.
+                            inyector.reemplazar_palabra(
+                                escrito.chars().count(),
+                                &format!("{} ", sugerencia.texto),
+                            )?;
+                        }
+                    }
+                    ModoSugerenciaTab::PrediccionSiguientePalabra => {
+                        self.bufer_actual.clear();
+                        inyector.insertar_texto(&format!("{} ", sugerencia.texto))?;
+                    }
+                }
+
+                motor.confirmar_sugerencia_tab(&sugerencia)?;
+                let siguiente = motor.sugerir_tab("")?;
+                Ok(self.actualizar_sugerencia(siguiente))
+            }
+
+            EventoTeclado::CancelarPopupEsc => {
+                Ok(self.actualizar_sugerencia(None))
+            }
+
+            EventoTeclado::CambioContexto => {
+                self.caracteres_restantes_correccion = 0;
+                self.bufer_actual.clear();
+                motor.reiniciar_contexto()?;
+                Ok(self.actualizar_sugerencia(None))
+            }
+        }
+    }
+
+    fn actualizar_sugerencia(&mut self, nueva: Option<SugerenciaTab>) -> ActualizacionPopup {
+        let activa = nueva.is_some();
+        self.bandera_tab_activa.store(activa, Ordering::Release);
+
+        if self.sugerencia_visible == nueva {
+            return ActualizacionPopup::SinCambios;
+        }
+
+        self.sugerencia_visible.clone_from(&nueva);
+        match nueva {
+            Some(sugerencia) => ActualizacionPopup::Mostrar(sugerencia),
+            None => ActualizacionPopup::Ocultar,
+        }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::core::{AlmacenSqlite, ConfiguracionDecision, ConfiguracionSymSpell};
+    use std::sync::Mutex;
+
+    #[derive(Debug, Default)]
+    struct InyectorGrabador {
+        operaciones: Mutex<Vec<(usize, String)>>,
+    }
+
+    impl InyectorGrabador {
+        fn historial(&self) -> Vec<(usize, String)> {
+            self.operaciones.lock().expect("mutex de prueba").clone()
+        }
+    }
+
+    impl InyectorTexto for InyectorGrabador {
+        fn reemplazar_palabra(
+            &self,
+            caracteres_a_borrar: usize,
+            reemplazo: &str,
+        ) -> Result<(), ErrorPlataforma> {
+            self.operaciones
+                .lock()
+                .expect("mutex de prueba")
+                .push((caracteres_a_borrar, reemplazo.to_string()));
+            Ok(())
+        }
+
+        fn insertar_texto(&self, texto: &str) -> Result<(), ErrorPlataforma> {
+            self.operaciones
+                .lock()
+                .expect("mutex de prueba")
+                .push((0, texto.to_string()));
+            Ok(())
+        }
+    }
+
+    fn crear_motor_flujo() -> MotorAutocorreccion {
+        let almacen = AlmacenSqlite::abrir_en_memoria().expect("SQLite en memoria");
+        MotorAutocorreccion::nuevo(
+            almacen,
+            ConfiguracionSymSpell::default(),
+            ConfiguracionDecision::default(),
+            [
+                ("hola", 50_000),
+                ("habla", 18_000),
+                ("muchas", 30_000),
+                ("murciélago", 4_000),
+            ],
+        )
+        .expect("motor listo")
+    }
+
+    #[test]
+    fn flujo_completo_autocorrije_en_espacio_y_sincroniza_bandera_atomica_tab() {
+        let mut motor = crear_motor_flujo();
+        let bandera = Arc::new(AtomicBool::new(false));
+        let mut procesador = ProcesadorFlujoTeclado::nuevo(Arc::clone(&bandera));
+        let inyector = InyectorGrabador::default();
+
+        // 1. Escribir "hpla" + Espacio -> reemplaza 5 caracteres ("hpla ") por "hola "
+        for c in ['h', 'p', 'l', 'a'] {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("procesar carácter");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("procesar espacio");
+
+        assert_eq!(inyector.historial(), vec![(5, "hola ".to_string())]);
+
+        // 2. Escribir "much" -> debe activar AtomicBool para Tab ("muchas") e inyectar solo el sufijo "as "
+        for c in ['m', 'u', 'c', 'h'] {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("procesar prefijo");
+        }
+        assert!(bandera.load(Ordering::Acquire));
+
+        procesador
+            .procesar_evento(EventoTeclado::AceptarSugerenciaTab, &mut motor, &inyector)
+            .expect("aceptar con Tab");
+        assert!(!bandera.load(Ordering::Acquire));
+
+        // 3. Escribir "murcie" + Tab -> como falta tilde en 'é', reemplaza los 6 caracteres por "murciélago "
+        for c in ['m', 'u', 'r', 'c', 'i', 'e'] {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("procesar murcie");
+        }
+        assert!(bandera.load(Ordering::Acquire));
+
+        procesador
+            .procesar_evento(EventoTeclado::AceptarSugerenciaTab, &mut motor, &inyector)
+            .expect("aceptar murciélago");
+
+        assert_eq!(
+            inyector.historial(),
+            vec![
+                (5, "hola ".to_string()),
+                (0, "as ".to_string()),
+                (6, "murciélago ".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn flujo_detecta_borrado_post_correccion_y_aprende_reemplazo_del_usuario() {
+        let mut motor = crear_motor_flujo();
+        let bandera = Arc::new(AtomicBool::new(false));
+        let mut procesador = ProcesadorFlujoTeclado::nuevo(bandera);
+        let inyector = InyectorGrabador::default();
+
+        // 1. Escribir "habia " -> Glyph corrige a "habla "
+        for c in ['h', 'a', 'b', 'i', 'a'] {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("carácter");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("espacio");
+
+        // 2. El usuario borra los 6 caracteres de "habla " con Retroceso y escribe "había "
+        for _ in 0..6 {
+            procesador
+                .procesar_evento(EventoTeclado::Retroceso, &mut motor, &inyector)
+                .expect("retroceso");
+        }
+        for c in ['h', 'a', 'b', 'í', 'a'] {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("reescritura");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("confirmar había");
+
+        // 3. Al volver a escribir "habia ", ahora inyecta "había " aprendido automáticamente
+        for c in ['h', 'a', 'b', 'i', 'a'] {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("repetir");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("espacio aprendido");
+
+        assert_eq!(
+            inyector.historial(),
+            vec![(6, "habla ".to_string()), (6, "había ".to_string())]
+        );
+    }
+}

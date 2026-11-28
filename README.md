@@ -14,4 +14,4 @@ Autocorrector de escritorio ultraligero, 100 % offline y no invasivo para Window
 - **`src/` y `src-tauri/src/main.rs`:** Interfaz bajo demanda en React + TypeScript, bandeja del sistema y sistema de temas (`src/themes/`).
 
 ## Estado
-**Fase 2 completada** (Núcleo multiplataforma completo con geometría QWERTY, índice SymSpell en memoria, persistencia adaptativa en SQLite, aprendizaje al deshacer/corregir, bigramas y exportación/importación portátil `.json`/`.sqlite`). Próximo hito: **Fase 3** (adaptadores nativos de sistema operativo en `platform/`).
+**Fase 3 completada** (Adaptadores de sistema operativo en `platform/` con captura global de teclado sin bloqueos, inyección atómica segura contra bucles, ubicación de cursor y soporte Mica/Acrylic). Próximo hito: **Fase 4** (bandeja del sistema, mini-popup `Tab` sin foco y ventana de ajustes bajo demanda).

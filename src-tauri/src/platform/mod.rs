@@ -1,21 +1,39 @@
-//! Capa 2: Adaptadores nativos por sistema operativo.
+//! Capa 2: Adaptadores nativos por sistema operativo (`platform/`).
 //!
-//! Define los rasgos comunes para captura de teclado, inyección segura de texto,
-//! localización del punto de escritura y materiales nativos de ventana sin acoplar
-//! la lógica lingüística de `core/`.
+//! Define los contratos comunes para captura global de teclado sin bloqueos,
+//! inyección atómica de texto marcada contra bucles infinitos, localización del
+//! cursor de escritura y configuración nativa de ventanas (Mica/Acrylic en Windows
+//! y `NSPanel` con Liquid Glass/vibrancia en macOS).
+
+pub mod flujo;
+
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Identificador hexadecimal ("GLYP") estampado en eventos de teclado sintetizados
-/// por Glyph para que el propio hook global los ignore y evite bucles infinitos.
+/// Firma hexadecimal (`"GLYP"`) estampada en `dwExtraInfo` (Windows) y en
+/// `kCGEventSourceUserData` (macOS) al inyectar pulsaciones desde Glyph para
+/// que el hook global las descarte en nanosegundos y jamás entre en bucle infinito.
 pub const MARCA_EVENTO_GLYPH: usize = 0x474C_5950;
+
+/// Fuente desde la cual se obtuvo la posición física en pantalla.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrigenCoordenada {
+    /// Posición exacta del cursor de edición (*caret*) reportada por la ventana activa.
+    CaretNativo,
+    /// Posición de respaldo basada en el puntero cuando la aplicación oculta su caret nativo.
+    PunteroRespaldo,
+}
 
 /// Coordenadas físicas en pantalla donde anclar el mini-popup sin foco.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoordenadaPantalla {
     pub x: i32,
     pub y: i32,
+    pub origen: OrigenCoordenada,
 }
 
 /// Materiales visuales nativos soportados según el sistema operativo anfitrión.
@@ -27,8 +45,31 @@ pub enum MaterialNativo {
     LiquidGlass,
 }
 
+/// Eventos semánticos ligeros enviados desde el hilo del hook global hacia el procesador.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventoTeclado {
+    /// Carácter alfabético o guion escrito por el usuario.
+    Caracter(char),
+    /// Barra espaciadora (disparador principal de autocorrección y predicción siguiente).
+    Espacio,
+    /// Signo de puntuación que cierra una palabra sin requerir autocorrección con espacio.
+    DelimitadorPuntuacion(char),
+    /// Tecla `Backspace`.
+    Retroceso,
+    /// Tecla `Delete` / `Suprimir`.
+    Suprimir,
+    /// Atajo `Ctrl+Z` (Windows) o `Cmd+Z` (macOS).
+    DeshacerAtajo,
+    /// Tecla `Tab` interceptada y consumida porque existía una sugerencia activa visible.
+    AceptarSugerenciaTab,
+    /// Tecla `Esc` presionada mientras el mini-popup estaba activo.
+    CancelarPopupEsc,
+    /// Navegación (`Flechas`, `Inicio`, `Fin`, `Enter`) o atajos de sistema que rompen la palabra en curso.
+    CambioContexto,
+}
+
 /// Errores explícitos de interacción con las APIs del sistema operativo.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ErrorPlataforma {
     #[error("Permisos del sistema insuficientes: {0}")]
     PermisosInsuficientes(String),
@@ -39,17 +80,25 @@ pub enum ErrorPlataforma {
     #[error("No se pudo inyectar el texto en la aplicación activa: {0}")]
     FalloInyeccionTexto(String),
 
-    #[error("Funcionalidad nativa pendiente de activación ({0})")]
-    PendienteImplementacion(&'static str),
+    #[error("Error al configurar ventana nativa: {0}")]
+    FalloVentanaNativa(String),
+
+    #[error("Funcionalidad nativa pendiente de compilación en este sistema ({0})")]
+    PendienteEnSistemaDestino(&'static str),
 }
 
-/// Contrato para escuchar pulsaciones globales sin bloquear el hilo del sistema.
+/// Contrato para capturar teclado global sin bloquear el callback del sistema operativo.
 pub trait InterceptorTeclado: Send {
-    fn iniciar_escucha(&mut self) -> Result<(), ErrorPlataforma>;
+    fn iniciar_escucha(
+        &mut self,
+        emisor_eventos: Sender<EventoTeclado>,
+        sugerencia_tab_activa: Arc<AtomicBool>,
+    ) -> Result<(), ErrorPlataforma>;
+
     fn detener_escucha(&mut self) -> Result<(), ErrorPlataforma>;
 }
 
-/// Contrato para borrar la palabra errónea e insertar el reemplazo o sugerencia `Tab`.
+/// Contrato para borrar la palabra original e inyectar el reemplazo o sugerencia `Tab`.
 pub trait InyectorTexto: Send + Sync {
     fn reemplazar_palabra(
         &self,
@@ -65,9 +114,16 @@ pub trait LocalizadorCursor: Send + Sync {
     fn obtener_posicion_cursor(&self) -> Result<Option<CoordenadaPantalla>, ErrorPlataforma>;
 }
 
-/// Contrato para aplicar vibrancia/Liquid Glass (macOS) o Mica/Acrylic (Windows).
+/// Contrato para aplicar materiales nativos y estilo sin foco sobre ventanas del sistema.
 pub trait AdaptadorMaterialVentana: Send + Sync {
-    fn aplicar_material(&self, material: MaterialNativo) -> Result<(), ErrorPlataforma>;
+    fn aplicar_material_nativo(
+        &self,
+        identificador_ventana: isize,
+        material: MaterialNativo,
+    ) -> Result<(), ErrorPlataforma>;
+
+    fn configurar_popup_sin_foco(&self, identificador_ventana: isize)
+        -> Result<(), ErrorPlataforma>;
 }
 
 #[cfg(target_os = "windows")]
@@ -75,3 +131,5 @@ pub mod windows;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+
+pub use flujo::{ActualizacionPopup, ProcesadorFlujoTeclado};
