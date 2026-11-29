@@ -428,16 +428,29 @@ impl IndiceSymSpell {
     }
 
     /// Punto de integración directa para obtener la sugerencia única de completado
-    /// en `Tab` mientras el usuario escribe una palabra (incluyendo respaldo tolerante
-    /// a errores ortográficos en palabras largas de 4 o más letras).
+    /// en `Tab` mientras el usuario escribe una palabra.
     #[must_use]
     pub fn sugerir_completado_tab(
         &self,
         motor: &MotorDecision,
         prefijo_actual: &str,
     ) -> Option<SugerenciaTab> {
+        self.sugerir_completado_tab_contextual(motor, prefijo_actual, &[])
+    }
+
+    /// Selecciona como máximo UNA sugerencia `Tab` cubriendo tanto prefijos iniciales como
+    /// tramos avanzados/finales de palabra (con o sin tilde/desliz final) y peso de bigramas.
+    #[must_use]
+    pub fn sugerir_completado_tab_contextual(
+        &self,
+        motor: &MotorDecision,
+        prefijo_actual: &str,
+        candidatas_bigrama: &[CandidataLexica],
+    ) -> Option<SugerenciaTab> {
         let candidatas = self.buscar_por_prefijo(prefijo_actual);
-        if let Some(exacta_prefijo) = motor.evaluar_completado_tab(prefijo_actual, &candidatas) {
+        if let Some(exacta_prefijo) =
+            motor.evaluar_completado_tab_contextual(prefijo_actual, &candidatas, candidatas_bigrama)
+        {
             return Some(exacta_prefijo);
         }
 
@@ -460,7 +473,111 @@ impl IndiceSymSpell {
             });
         }
 
+        if longitud >= 5 {
+            if let Some(por_raiz) =
+                self.buscar_cierre_aproximado_por_raiz(limpio, longitud, candidatas_bigrama)
+            {
+                return Some(por_raiz);
+            }
+        }
+
         self.buscar_completado_aproximado_largo(limpio, longitud)
+    }
+
+    /// Cuando el usuario ya escribió gran parte de la palabra (≥ 5 letras) y tiene una
+    /// variación o desliz en la terminación/cierre (ej. `implementasio` -> `implementación`),
+    /// evalúa las palabras que comparten la misma raíz limpia inicial en `O(log N + K)`.
+    fn buscar_cierre_aproximado_por_raiz(
+        &self,
+        escrito: &str,
+        longitud_escrita: usize,
+        candidatas_bigrama: &[CandidataLexica],
+    ) -> Option<SugerenciaTab> {
+        let clave_norm = normalizar_para_prefijo(escrito);
+        let longitud_raiz = longitud_escrita.saturating_sub(3).clamp(4, 6);
+        let raiz = recortar_prefijo_caracteres(&clave_norm, longitud_raiz);
+        if raiz.chars().count() < 4 {
+            return None;
+        }
+
+        let escrito_min: String = escrito.chars().flat_map(char::to_lowercase).collect();
+        let total_bigrama: u64 = candidatas_bigrama.iter().map(|b| b.frecuencia).sum();
+
+        let mut mejor: Option<(&EntradaDiccionario, f64)> = None;
+
+        for (clave, ids) in self.terminos_por_clave_normalizada.range(raiz.clone()..) {
+            if !clave.starts_with(&raiz) {
+                break;
+            }
+
+            for &id in ids {
+                let Some(entrada) = self.entradas.get(id as usize) else {
+                    continue;
+                };
+                if entrada.longitud_caracteres < longitud_escrita.saturating_sub(1)
+                    || entrada.palabra_minusculas == escrito_min
+                {
+                    continue;
+                }
+                if self
+                    .rechazos_aprendidos
+                    .contains(&(escrito_min.clone(), entrada.palabra_minusculas.clone()))
+                {
+                    continue;
+                }
+
+                let dist_tramo = [
+                    longitud_escrita.saturating_sub(1),
+                    longitud_escrita,
+                    longitud_escrita + 1,
+                ]
+                .into_iter()
+                .filter(|&k| k > 0 && k <= entrada.longitud_caracteres)
+                .map(|k| {
+                    let inicio = recortar_prefijo_caracteres(clave, k);
+                    distancia_edicion_qwerty(&clave_norm, &inicio)
+                })
+                .fold(f64::INFINITY, f64::min);
+
+                let dist_cierre_completo = if entrada.longitud_caracteres <= longitud_escrita + 2 {
+                    distancia_edicion_qwerty(escrito, &entrada.palabra)
+                } else {
+                    f64::INFINITY
+                };
+
+                let dist = dist_tramo.min(dist_cierre_completo);
+                if dist > 1.15 {
+                    continue;
+                }
+
+                let bono_bigrama = if total_bigrama > 0 {
+                    candidatas_bigrama
+                        .iter()
+                        .find(|b| b.palabra == entrada.palabra_minusculas)
+                        .map_or(0.0, |b| (b.frecuencia as f64) / (total_bigrama as f64) * 0.18)
+                } else {
+                    0.0
+                };
+
+                let cobertura =
+                    (longitud_escrita as f64 / entrada.longitud_caracteres as f64).min(1.0);
+                let puntaje = (1.0 - dist * 0.45)
+                    + cobertura * 0.45
+                    + ((entrada.frecuencia as f64 + 1.0).ln() / 32.0)
+                    + bono_bigrama;
+
+                if mejor.is_none_or(|(_, actual_max)| puntaje > actual_max) {
+                    mejor = Some((entrada, puntaje));
+                }
+            }
+        }
+
+        let (ganadora, puntaje) = mejor?;
+        Some(SugerenciaTab {
+            texto: aplicar_patron_mayusculas(escrito, &ganadora.palabra),
+            modo: ModoSugerenciaTab::CompletadoPalabraActual,
+            confianza: puntaje.clamp(0.42, 0.96),
+        })
     }
 
     fn buscar_completado_aproximado_largo(
@@ -783,11 +900,23 @@ mod pruebas_casos_reales_espanol {
             DecisionEspacio::NoModificar { .. }
         ));
 
-        // Tab sigue funcionando en palabras largas tanto en las últimas letras como con un desliz intermedio
-        let tab_larga = indice
-            .sugerir_completado_tab(&motor, "configuracion")
-            .expect("debe sugerir configuración con tilde al final");
-        assert_eq!(tab_larga.texto, "configuración");
+        // Tab sigue funcionando en tramos avanzados/finales con o sin tilde o desliz final
+        for (tramo_final, esperada) in [
+            ("configuracion", "configuración"),
+            ("configuracio", "configuración"),
+            ("implementaci", "implementación"),
+            ("implementasio", "implementación"),
+            ("caracteristca", "característica"),
+        ] {
+            let sug = indice
+                .sugerir_completado_tab(&motor, tramo_final)
+                .unwrap_or_else(|| panic!("debe sugerir cierre para '{tramo_final}'"));
+            assert_eq!(
+                sug.texto, esperada,
+                "en cierre '{tramo_final}' se esperaba '{esperada}', dio '{}'",
+                sug.texto
+            );
+        }
 
         let tab_con_typo = indice
             .sugerir_completado_tab(&motor, "funbcio")

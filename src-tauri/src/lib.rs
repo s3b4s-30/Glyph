@@ -242,6 +242,10 @@ fn iniciar_hilo_motor_segundo_plano(
                             material,
                         );
                     }
+                    Ok(ActualizacionPopup::Reubicar) => {
+                        let coordenada = localizador.obtener_posicion_cursor().ok().flatten();
+                        ventanas::reubicar_popup_sugerencia(&app, coordenada);
+                    }
                     Ok(ActualizacionPopup::Ocultar) => {
                         if let Ok(mut ultima) = estado_hilo.ultima_sugerencia_popup.write() {
                             *ultima = None;

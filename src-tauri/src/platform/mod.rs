@@ -19,13 +19,15 @@ use thiserror::Error;
 /// que el hook global las descarte en nanosegundos y jamás entre en bucle infinito.
 pub const MARCA_EVENTO_GLYPH: usize = 0x474C_5950;
 
-/// Fuente desde la cual se obtuvo la posición física en pantalla.
+/// Fuente desde la cual se obtuvo la posición del punto de escritura en pantalla.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OrigenCoordenada {
-    /// Posición exacta del cursor de edición (*caret*) reportada por la ventana activa.
+    /// Posición exacta del cursor de edición (*caret*) vía Win32 (`GetGUIThreadInfo`).
     CaretNativo,
-    /// Posición de respaldo basada en el puntero cuando la aplicación oculta su caret nativo.
-    PunteroRespaldo,
+    /// Posición del *caret* o control de edición vía Accesibilidad / UI Automation.
+    AccesibilidadTexto,
+    /// Último *caret* válido de la ventana enfocada o anclaje interno a la ventana activa (jamás el ratón).
+    AnclajeVentanaActiva,
 }
 
 /// Coordenadas físicas en pantalla donde anclar el mini-popup sin foco.

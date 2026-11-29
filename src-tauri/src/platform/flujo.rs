@@ -19,8 +19,10 @@ const LONGITUD_MAXIMA_BUFER_PALABRA: usize = 64;
 /// Instrucción visual resultante tras procesar un evento de teclado.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ActualizacionPopup {
-    /// El estado visual del mini-popup no requiere cambios.
+    /// El estado visual del mini-popup no requiere cambios ni está activo.
     SinCambios,
+    /// La palabra sugerida no cambió, pero el cursor avanzó y conviene reubicar la píldora sin reemitir IPC.
+    Reubicar,
     /// Mostrar o actualizar la sugerencia única aceptable con `Tab`.
     Mostrar(SugerenciaTab),
     /// Ocultar de inmediato el mini-popup.
@@ -230,7 +232,11 @@ impl ProcesadorFlujoTeclado {
         self.sugerencia_visible.clone_from(&nueva);
 
         if misma_presentacion {
-            return ActualizacionPopup::SinCambios;
+            return if activa {
+                ActualizacionPopup::Reubicar
+            } else {
+                ActualizacionPopup::SinCambios
+            };
         }
 
         match nueva {
@@ -444,12 +450,12 @@ mod pruebas_deduplicacion_ipc {
             .expect("u");
         assert!(matches!(r_mu, ActualizacionPopup::Mostrar(_)));
 
-        // "mur", "murc", "murci" siguen apuntando a la misma palabra "murciélago": SinCambios (0 IPC extra)
+        // "mur", "murc", "murci" siguen apuntando a la misma palabra "murciélago": solo Reubicar (0 IPC extra)
         for letra in ['r', 'c', 'i'] {
             let actualizacion = procesador
                 .procesar_evento(EventoTeclado::Caracter(letra), &mut motor, &inyector)
                 .expect("letra intermedia");
-            assert_eq!(actualizacion, ActualizacionPopup::SinCambios);
+            assert_eq!(actualizacion, ActualizacionPopup::Reubicar);
         }
     }
 }

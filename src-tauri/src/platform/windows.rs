@@ -16,16 +16,29 @@ use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::core::BOOL as WinBool;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::Ole::{
+    SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
+};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
+    IUIAutomationTextRange, UIA_TextPattern2Id, UIA_TextPatternId,
+};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE,
     DWMSBT_TRANSIENTWINDOW,
 };
-use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, SendInput, ToUnicodeEx, INPUT, INPUT_0,
@@ -35,11 +48,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
-    GetWindowLongPtrW, GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW,
-    SetWindowLongPtrW, SetWindowsHookExW, UnhookWindowsHookEx, GUITHREADINFO, GWL_EXSTYLE,
-    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT,
-    WM_SYSKEYDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    CallNextHookEx, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW, SetWindowLongPtrW,
+    SetWindowsHookExW, UnhookWindowsHookEx, GUITHREADINFO, GWL_EXSTYLE, HC_ACTION, HHOOK,
+    KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use super::{
@@ -52,10 +65,30 @@ use super::{
 /// el estado de teclas muertas (`´`, `¨`) del sistema operativo.
 const FLAG_NO_ALTERAR_ESTADO_TECLADO: u32 = 0x04;
 
-/// Desplazamiento vertical discreto al usar posición de respaldo para no cubrir el texto.
-const DESPLAZAMIENTO_VERTICAL_POPUP_PX: i32 = 6;
+/// Separación vertical entre la línea de escritura y el borde de la píldora.
+const SEPARACION_VERTICAL_TEXTO_PX: i32 = 6;
+const MARGEN_BORDE_MONITOR_PX: i32 = 8;
+const ANCHO_ESTIMADO_POPUP_PX: i32 = 340;
+const ALTO_ESTIMADO_POPUP_PX: i32 = 44;
 
 const CODIGO_VK_Z: u32 = 0x5A;
+
+/// Área útil de un monitor en coordenadas físicas de pantalla.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RectanguloMonitor {
+    pub izquierda: i32,
+    pub arriba: i32,
+    pub derecha: i32,
+    pub abajo: i32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct UltimoCaretConocido {
+    hwnd_ventana: isize,
+    x: i32,
+    arriba: i32,
+    abajo: i32,
+}
 
 struct ContextoHookLocal {
     emisor_eventos: Sender<EventoTeclado>,
@@ -64,6 +97,7 @@ struct ContextoHookLocal {
 
 thread_local! {
     static CONTEXTO_HOOK_HILO: RefCell<Option<ContextoHookLocal>> = const { RefCell::new(None) };
+    static CLIENTE_UIA_HILO: RefCell<Option<IUIAutomation>> = const { RefCell::new(None) };
 }
 
 struct ControladorHiloHook {
@@ -75,6 +109,7 @@ struct ControladorHiloHook {
 #[derive(Default)]
 pub struct AdaptadorWindows {
     hilo_hook: Option<ControladorHiloHook>,
+    ultimo_caret: Mutex<Option<UltimoCaretConocido>>,
 }
 
 impl std::fmt::Debug for AdaptadorWindows {
@@ -88,7 +123,10 @@ impl std::fmt::Debug for AdaptadorWindows {
 impl AdaptadorWindows {
     #[must_use]
     pub fn nuevo() -> Self {
-        Self { hilo_hook: None }
+        Self {
+            hilo_hook: None,
+            ultimo_caret: Mutex::new(None),
+        }
     }
 
     /// Determina en `O(1)` si el campo `dwExtraInfo` pertenece a una tecla inyectada por Glyph.
@@ -211,23 +249,54 @@ impl LocalizadorCursor for AdaptadorWindows {
     fn obtener_posicion_cursor(&self) -> Result<Option<CoordenadaPantalla>, ErrorPlataforma> {
         unsafe {
             let ventana_activa: HWND = GetForegroundWindow();
-            if !ventana_activa.is_null() {
-                let id_hilo = GetWindowThreadProcessId(ventana_activa, null_mut());
-                if id_hilo != 0 {
-                    let mut info_gui: GUITHREADINFO = zeroed();
-                    info_gui.cbSize = u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or(0);
+            if ventana_activa.is_null() {
+                return Ok(None);
+            }
 
-                    if GetGUIThreadInfo(id_hilo, &mut info_gui) != 0
-                        && !info_gui.hwndCaret.is_null()
+            let id_ventana_activa = ventana_activa as isize;
+            let mut hwnd_foco: HWND = ventana_activa;
+            let id_hilo = GetWindowThreadProcessId(ventana_activa, null_mut());
+
+            // Nivel 1: Caret nativo Win32 (GetGUIThreadInfo + ClientToScreen)
+            if id_hilo != 0 {
+                let mut info_gui: GUITHREADINFO = zeroed();
+                info_gui.cbSize = u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or(0);
+
+                if GetGUIThreadInfo(id_hilo, &mut info_gui) != 0 {
+                    if !info_gui.hwndFocus.is_null() {
+                        hwnd_foco = info_gui.hwndFocus;
+                    }
+
+                    if !info_gui.hwndCaret.is_null()
+                        && (info_gui.rcCaret.right != 0
+                            || info_gui.rcCaret.bottom != 0
+                            || info_gui.rcCaret.top != 0)
                     {
-                        let mut punto = POINT {
+                        let mut p_arriba = POINT {
                             x: info_gui.rcCaret.right,
-                            y: info_gui.rcCaret.bottom + DESPLAZAMIENTO_VERTICAL_POPUP_PX,
+                            y: info_gui.rcCaret.top,
                         };
-                        if ClientToScreen(info_gui.hwndCaret, &mut punto) != 0 {
+                        let mut p_abajo = POINT {
+                            x: info_gui.rcCaret.right,
+                            y: info_gui.rcCaret.bottom,
+                        };
+
+                        if ClientToScreen(info_gui.hwndCaret, &mut p_arriba) != 0
+                            && ClientToScreen(info_gui.hwndCaret, &mut p_abajo) != 0
+                        {
+                            self.guardar_ultimo_caret(
+                                id_ventana_activa,
+                                p_abajo.x,
+                                p_arriba.y,
+                                p_abajo.y,
+                            );
+                            let monitor = obtener_area_trabajo_monitor(p_abajo.x, p_abajo.y);
+                            let (x, y) = calcular_posicion_pildora_en_monitor(
+                                p_abajo.x, p_arriba.y, p_abajo.y, monitor,
+                            );
                             return Ok(Some(CoordenadaPantalla {
-                                x: punto.x,
-                                y: punto.y,
+                                x,
+                                y,
                                 origen: OrigenCoordenada::CaretNativo,
                             }));
                         }
@@ -235,17 +304,83 @@ impl LocalizadorCursor for AdaptadorWindows {
                 }
             }
 
-            let mut cursor: POINT = zeroed();
-            if GetCursorPos(&mut cursor) != 0 {
+            // Nivel 2: Windows UI Automation (Chrome, Edge, VS Code, Electron, WinUI 3)
+            if let Some((x_uia, arriba_uia, abajo_uia)) =
+                consultar_caret_o_campo_uia(id_ventana_activa, &self.ultimo_caret)
+            {
+                self.guardar_ultimo_caret(id_ventana_activa, x_uia, arriba_uia, abajo_uia);
+                let monitor = obtener_area_trabajo_monitor(x_uia, abajo_uia);
+                let (x, y) =
+                    calcular_posicion_pildora_en_monitor(x_uia, arriba_uia, abajo_uia, monitor);
                 return Ok(Some(CoordenadaPantalla {
-                    x: cursor.x,
-                    y: cursor.y + (DESPLAZAMIENTO_VERTICAL_POPUP_PX * 3),
-                    origen: OrigenCoordenada::PunteroRespaldo,
+                    x,
+                    y,
+                    origen: OrigenCoordenada::AccesibilidadTexto,
+                }));
+            }
+
+            // Nivel 3: Último caret válido conocido dentro de la misma ventana activa
+            if let Some(previo) = self.leer_ultimo_caret_ventana(id_ventana_activa) {
+                let monitor = obtener_area_trabajo_monitor(previo.x, previo.abajo);
+                let (x, y) = calcular_posicion_pildora_en_monitor(
+                    previo.x,
+                    previo.arriba,
+                    previo.abajo,
+                    monitor,
+                );
+                return Ok(Some(CoordenadaPantalla {
+                    x,
+                    y,
+                    origen: OrigenCoordenada::AnclajeVentanaActiva,
+                }));
+            }
+
+            // Nivel 4: Anclaje interno al control enfocado o ventana activa (nunca al ratón)
+            let mut rect_ventana: RECT = zeroed();
+            if GetWindowRect(hwnd_foco, &mut rect_ventana) != 0
+                || GetWindowRect(ventana_activa, &mut rect_ventana) != 0
+            {
+                let x_base = rect_ventana.left.saturating_add(48);
+                let alto_ventana = rect_ventana.bottom.saturating_sub(rect_ventana.top);
+                let y_linea = if alto_ventana <= 180 {
+                    rect_ventana.top
+                } else {
+                    rect_ventana.bottom.saturating_sub(96)
+                };
+                let monitor = obtener_area_trabajo_monitor(x_base, y_linea);
+                let (x, y) = calcular_posicion_pildora_en_monitor(
+                    x_base,
+                    y_linea,
+                    y_linea.saturating_add(24),
+                    monitor,
+                );
+                return Ok(Some(CoordenadaPantalla {
+                    x,
+                    y,
+                    origen: OrigenCoordenada::AnclajeVentanaActiva,
                 }));
             }
         }
 
         Ok(None)
+    }
+}
+
+impl AdaptadorWindows {
+    fn guardar_ultimo_caret(&self, hwnd_ventana: isize, x: i32, arriba: i32, abajo: i32) {
+        if let Ok(mut guardia) = self.ultimo_caret.lock() {
+            *guardia = Some(UltimoCaretConocido {
+                hwnd_ventana,
+                x,
+                arriba,
+                abajo,
+            });
+        }
+    }
+
+    fn leer_ultimo_caret_ventana(&self, hwnd_ventana: isize) -> Option<UltimoCaretConocido> {
+        let guardia = self.ultimo_caret.lock().ok()?;
+        guardia.filter(|c| c.hwnd_ventana == hwnd_ventana)
     }
 }
 
@@ -669,5 +804,216 @@ mod pruebas {
         // Ctrl+Z se detecta limpiamente como DeshacerAtajo sin consumirlo
         let ctrl_z = clasificar_tecla_especial(CODIGO_VK_Z, true, false, false, false, false);
         assert_eq!(ctrl_z, Some((EventoTeclado::DeshacerAtajo, false)));
+    }
+}
+
+/// Calcula las coordenadas finales `(x, y)` de la píldora alrededor del *caret* de texto:
+/// prefiere colocarla justo debajo de la línea actual y la pasa automáticamente encima
+/// del texto cuando está cerca del borde inferior del área de trabajo del monitor.
+#[must_use]
+pub fn calcular_posicion_pildora_en_monitor(
+    caret_x: i32,
+    caret_arriba: i32,
+    caret_abajo: i32,
+    monitor: RectanguloMonitor,
+) -> (i32, i32) {
+    let min_x = monitor.izquierda.saturating_add(MARGEN_BORDE_MONITOR_PX);
+    let max_x = monitor
+        .derecha
+        .saturating_sub(ANCHO_ESTIMADO_POPUP_PX + MARGEN_BORDE_MONITOR_PX)
+        .max(min_x);
+    let x = caret_x.clamp(min_x, max_x);
+
+    let y_debajo = caret_abajo.saturating_add(SEPARACION_VERTICAL_TEXTO_PX);
+    let limite_inferior = monitor
+        .abajo
+        .saturating_sub(ALTO_ESTIMADO_POPUP_PX + MARGEN_BORDE_MONITOR_PX);
+
+    let y = if y_debajo <= limite_inferior {
+        y_debajo
+    } else {
+        caret_arriba
+            .saturating_sub(ALTO_ESTIMADO_POPUP_PX + SEPARACION_VERTICAL_TEXTO_PX)
+            .max(monitor.arriba.saturating_add(MARGEN_BORDE_MONITOR_PX))
+    };
+
+    (x, y)
+}
+
+unsafe fn obtener_area_trabajo_monitor(x: i32, y: i32) -> RectanguloMonitor {
+    unsafe {
+        let punto = POINT { x, y };
+        let hmonitor = MonitorFromPoint(punto, MONITOR_DEFAULTTONEAREST);
+        if !hmonitor.is_null() {
+            let mut info: MONITORINFO = zeroed();
+            info.cbSize = u32::try_from(size_of::<MONITORINFO>()).unwrap_or(0);
+            if GetMonitorInfoW(hmonitor, &mut info) != 0 {
+                return RectanguloMonitor {
+                    izquierda: info.rcWork.left,
+                    arriba: info.rcWork.top,
+                    derecha: info.rcWork.right,
+                    abajo: info.rcWork.bottom,
+                };
+            }
+        }
+        RectanguloMonitor {
+            izquierda: 0,
+            arriba: 0,
+            derecha: 1920,
+            abajo: 1040,
+        }
+    }
+}
+
+fn consultar_caret_o_campo_uia(
+    hwnd_activo: isize,
+    ultimo_caret: &Mutex<Option<UltimoCaretConocido>>,
+) -> Option<(i32, i32, i32)> {
+    CLIENTE_UIA_HILO.with(|celda| {
+        if celda.borrow().is_none() {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                if let Ok(instancia) =
+                    CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                {
+                    *celda.borrow_mut() = Some(instancia);
+                }
+            }
+        }
+
+        let prestamo = celda.borrow();
+        let uia = prestamo.as_ref()?;
+
+        unsafe {
+            let elemento = uia.GetFocusedElement().ok()?;
+
+            // Intento A: IUIAutomationTextPattern2::GetCaretRange (exacto en Chromium/VS Code/WinUI 3)
+            if let Ok(patron2) =
+                elemento.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+            {
+                let mut activo = WinBool::default();
+                if let Ok(rango_caret) = patron2.GetCaretRange(&mut activo) {
+                    if let Some(coords) = extraer_rectangulo_rango_uia(&rango_caret) {
+                        return Some(coords);
+                    }
+                }
+            }
+
+            // Intento B: Selección activa de IUIAutomationTextPattern
+            if let Ok(patron1) =
+                elemento.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            {
+                if let Ok(seleccion) = patron1.GetSelection() {
+                    if let Ok(longitud) = seleccion.Length() {
+                        if longitud > 0 {
+                            if let Ok(rango) = seleccion.GetElement(0) {
+                                if let Some(coords) = extraer_rectangulo_rango_uia(&rango) {
+                                    return Some(coords);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Intento C: Rectángulo físico de la caja de texto enfocada (sin usar el ratón)
+            if let Ok(rect_elem) = elemento.CurrentBoundingRectangle() {
+                let ancho = rect_elem.right.saturating_sub(rect_elem.left);
+                let alto = rect_elem.bottom.saturating_sub(rect_elem.top);
+                if ancho > 16 && alto > 12 {
+                    if let Ok(guardia) = ultimo_caret.lock() {
+                        if let Some(prev) = *guardia {
+                            if prev.hwnd_ventana == hwnd_activo
+                                && prev.x >= rect_elem.left
+                                && prev.x <= rect_elem.right
+                                && prev.abajo >= rect_elem.top
+                                && prev.arriba <= rect_elem.bottom
+                            {
+                                return Some((prev.x, prev.arriba, prev.abajo));
+                            }
+                        }
+                    }
+
+                    if alto <= 140 {
+                        // Caja compacta (ej. barra de chat inferior, buscador o input): ancla sobre/bajo el campo
+                        return Some((
+                            rect_elem.left.saturating_add(20),
+                            rect_elem.top,
+                            rect_elem.bottom,
+                        ));
+                    }
+                }
+            }
+
+            None
+        }
+    })
+}
+
+unsafe fn extraer_rectangulo_rango_uia(
+    rango: &IUIAutomationTextRange,
+) -> Option<(i32, i32, i32)> {
+    unsafe {
+        let arreglo = rango.GetBoundingRectangles().ok()?;
+        if arreglo.is_null() {
+            return None;
+        }
+
+        let resultado = (|| {
+            let limite_inf = SafeArrayGetLBound(arreglo, 1).ok()?;
+            let limite_sup = SafeArrayGetUBound(arreglo, 1).ok()?;
+            if limite_sup - limite_inf + 1 < 4 {
+                return None;
+            }
+
+            let mut valores = [0.0_f64; 4];
+            for (desplazamiento, destino) in valores.iter_mut().enumerate() {
+                let indice = limite_inf + i32::try_from(desplazamiento).unwrap_or(0);
+                SafeArrayGetElement(arreglo, &indice, (destino as *mut f64).cast::<c_void>())
+                    .ok()?;
+            }
+
+            let [izquierda, arriba, ancho, alto] = valores;
+            if (izquierda == 0.0 && arriba == 0.0) || alto < 0.0 {
+                return None;
+            }
+
+            let x = (izquierda + ancho.max(0.0)).round() as i32;
+            let y_arriba = arriba.round() as i32;
+            let y_abajo = (arriba + alto.max(16.0)).round() as i32;
+            Some((x, y_arriba, y_abajo))
+        })();
+
+        let _ = SafeArrayDestroy(arreglo);
+        resultado
+    }
+}
+
+#[cfg(test)]
+mod pruebas_posicionamiento_monitor {
+    use super::*;
+
+    #[test]
+    fn coloca_debajo_en_zona_media_y_voltea_encima_en_borde_inferior() {
+        let monitor = RectanguloMonitor {
+            izquierda: 0,
+            arriba: 0,
+            derecha: 1920,
+            abajo: 1040,
+        };
+
+        // 1. Escritura en mitad de la pantalla: aparece justo debajo del caret
+        let (x_medio, y_medio) = calcular_posicion_pildora_en_monitor(400, 300, 322, monitor);
+        assert_eq!(x_medio, 400);
+        assert_eq!(y_medio, 322 + SEPARACION_VERTICAL_TEXTO_PX);
+
+        // 2. Escritura en caja de chat inferior (y = 1015) y cerca del borde derecho (x = 1850):
+        // voltea automáticamente ENCIMA de la línea y ajusta X para no cortarse.
+        let (x_borde, y_borde) = calcular_posicion_pildora_en_monitor(1850, 992, 1015, monitor);
+        assert!(x_borde + ANCHO_ESTIMADO_POPUP_PX <= monitor.derecha - MARGEN_BORDE_MONITOR_PX);
+        assert_eq!(
+            y_borde,
+            992 - ALTO_ESTIMADO_POPUP_PX - SEPARACION_VERTICAL_TEXTO_PX
+        );
     }
 }

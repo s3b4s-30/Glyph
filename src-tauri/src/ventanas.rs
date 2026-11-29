@@ -68,6 +68,15 @@ pub fn mostrar_popup_sugerencia(
     Ok(())
 }
 
+/// Actualiza únicamente la posición física de la píldora siguiendo el avance del caret sin emitir IPC extra.
+pub fn reubicar_popup_sugerencia(app: &AppHandle, coordenada: Option<CoordenadaPantalla>) {
+    if let (Some(popup), Some(punto)) =
+        (app.get_webview_window(ETIQUETA_VENTANA_POPUP), coordenada)
+    {
+        let _ = popup.set_position(PhysicalPosition::new(punto.x, punto.y));
+    }
+}
+
 /// Oculta de inmediato el mini-popup cuando se descarta o acepta la sugerencia `Tab`.
 pub fn ocultar_popup_sugerencia(app: &AppHandle) {
     let _ = app.emit(EVENTO_SUGERENCIA_TAB, Option::<SugerenciaTab>::None);

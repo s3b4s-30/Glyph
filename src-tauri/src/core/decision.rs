@@ -266,6 +266,18 @@ impl MotorDecision {
         prefijo_actual: &str,
         candidatas: &[CandidataLexica],
     ) -> Option<SugerenciaTab> {
+        self.evaluar_completado_tab_contextual(prefijo_actual, candidatas, &[])
+    }
+
+    /// Evalúa el completado con `Tab` integrando cobertura del tramo final y contexto de bigramas,
+    /// devolviendo siempre como máximo UNA única sugerencia.
+    #[must_use]
+    pub fn evaluar_completado_tab_contextual(
+        &self,
+        prefijo_actual: &str,
+        candidatas: &[CandidataLexica],
+        candidatas_bigrama: &[CandidataLexica],
+    ) -> Option<SugerenciaTab> {
         let longitud_caracteres = prefijo_actual.chars().count();
         if longitud_caracteres < self.configuracion.longitud_minima_prefijo_tab
             || debe_excluir_token(prefijo_actual, self.configuracion.longitud_minima_prefijo_tab)
@@ -274,6 +286,7 @@ impl MotorDecision {
         }
 
         let prefijo_norm = normalizar_para_prefijo(prefijo_actual);
+        let total_bigrama: u64 = candidatas_bigrama.iter().map(|b| b.frecuencia).sum();
 
         let mejor = candidatas
             .iter()
@@ -289,14 +302,32 @@ impl MotorDecision {
                 }
 
                 let cobertura = (longitud_caracteres as f64) / (cand_len as f64);
+                let bono_tramo_final = if longitud_caracteres >= 5 && cobertura >= 0.65 {
+                    0.18
+                } else {
+                    0.0
+                };
                 let bono_aprendido = if candidata.es_reemplazo_aprendido {
                     0.20
                 } else {
                     0.0
                 };
+                let bono_contexto = if total_bigrama > 0 {
+                    candidatas_bigrama
+                        .iter()
+                        .find(|b| misma_palabra_sin_mayusculas(&b.palabra, &candidata.palabra))
+                        .map_or(0.0, |b| {
+                            ((b.frecuencia as f64) / (total_bigrama as f64) * 0.18).clamp(0.0, 0.18)
+                        })
+                } else {
+                    0.0
+                };
+
                 let confianza = (cobertura * 0.55
                     + bono_frecuencia(candidata.frecuencia, 0.35)
-                    + bono_aprendido)
+                    + bono_tramo_final
+                    + bono_aprendido
+                    + bono_contexto)
                     .clamp(0.0, 1.0);
 
                 if confianza < self.configuracion.confianza_minima_tab {
@@ -422,15 +453,15 @@ fn costo_maximo_segun_longitud(costo_base: f64, longitud_caracteres: usize) -> f
 
 fn calcular_confianza_espacio(costo: f64, costo_maximo: f64, frecuencia: u64) -> f64 {
     let componente_geometrica = (1.0 - (costo / costo_maximo) * 0.60).clamp(0.0, 1.0);
-    let componente_frecuencia = bono_frecuencia(frecuencia, 0.18);
-    (componente_geometrica * 0.85 + componente_frecuencia).clamp(0.0, 1.0)
+    let componente_frecuencia = bono_frecuencia(frecuencia, 0.24);
+    (componente_geometrica * 0.80 + componente_frecuencia).clamp(0.0, 1.0)
 }
 
 fn bono_frecuencia(frecuencia: u64, tope: f64) -> f64 {
     if frecuencia == 0 {
         return 0.0;
     }
-    (((frecuencia as f64) + 1.0).ln() / 16.0 * tope * 2.2).clamp(0.0, tope)
+    (((frecuencia as f64) + 1.0).ln() / 11.6 * tope).clamp(0.0, tope)
 }
 
 fn misma_palabra_sin_mayusculas(a: &str, b: &str) -> bool {

@@ -314,17 +314,25 @@ impl MotorAutocorreccion {
     ///   palabra mediante bigramas aprendidos en SQLite.
     pub fn sugerir_tab(&self, prefijo_en_curso: &str) -> Result<Option<SugerenciaTab>, ErrorNucleo> {
         let limpio = prefijo_en_curso.trim();
-        if !limpio.is_empty() {
-            return Ok(self.indice.sugerir_completado_tab(&self.decision, limpio));
-        }
-
-        let Some(anterior) = self.ultima_palabra_confirmada.as_deref() else {
-            return Ok(None);
+        let candidatas_bigrama = match self.ultima_palabra_confirmada.as_deref() {
+            Some(anterior) => self
+                .almacen
+                .obtener_candidatas_bigrama(anterior, LIMITE_CANDIDATAS_BIGRAMA)?,
+            None => Vec::new(),
         };
 
-        let candidatas_bigrama = self
-            .almacen
-            .obtener_candidatas_bigrama(anterior, LIMITE_CANDIDATAS_BIGRAMA)?;
+        if !limpio.is_empty() {
+            return Ok(self.indice.sugerir_completado_tab_contextual(
+                &self.decision,
+                limpio,
+                &candidatas_bigrama,
+            ));
+        }
+
+        if candidatas_bigrama.is_empty() {
+            return Ok(None);
+        }
+
         Ok(self.decision.evaluar_prediccion_tab(&candidatas_bigrama))
     }
 
