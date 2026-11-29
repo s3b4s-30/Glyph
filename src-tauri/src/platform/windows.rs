@@ -31,7 +31,10 @@ use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
     IUIAutomationTextRange, UIA_TextPattern2Id, UIA_TextPatternId,
 };
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT,
+    WAIT_OBJECT_0, WPARAM,
+};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE,
     DWMSBT_TRANSIENTWINDOW,
@@ -39,7 +42,9 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
-use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, GetCurrentThreadId, SetEvent, WaitForSingleObject, INFINITE,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, SendInput, ToUnicodeEx, INPUT, INPUT_0,
     INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL,
@@ -90,9 +95,86 @@ struct UltimoCaretConocido {
     abajo: i32,
 }
 
+#[derive(Debug, Default)]
+pub struct SincronizadorInyeccion {
+    en_curso: AtomicBool,
+    teclas_retenidas_utf16: Mutex<Vec<u16>>,
+}
+
+impl SincronizadorInyeccion {
+    #[must_use]
+    pub fn nuevo() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn retener_texto(&self, caracter: char) {
+        if let Ok(mut cola) = self.teclas_retenidas_utf16.lock() {
+            let mut buf = [0u16; 2];
+            cola.extend_from_slice(caracter.encode_utf16(&mut buf));
+        }
+    }
+
+    fn extraer_retenidas(&self) -> Vec<u16> {
+        let Ok(mut cola) = self.teclas_retenidas_utf16.lock() else {
+            return Vec::new();
+        };
+        std::mem::take(&mut *cola)
+    }
+}
+
+struct GuardiaInyeccion<'a> {
+    sincronizador: &'a SincronizadorInyeccion,
+}
+
+impl<'a> GuardiaInyeccion<'a> {
+    fn iniciar(sincronizador: &'a SincronizadorInyeccion) -> Self {
+        sincronizador.en_curso.store(true, Ordering::SeqCst);
+        Self { sincronizador }
+    }
+}
+
+impl Drop for GuardiaInyeccion<'_> {
+    fn drop(&mut self) {
+        self.sincronizador.en_curso.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Guardia de instancia única del sistema operativo para impedir procesos `glyph.exe` duplicados.
+pub struct GuardiaInstanciaUnica {
+    manejador_mutex: isize,
+    manejador_evento_mostrar: isize,
+}
+
+impl Drop for GuardiaInstanciaUnica {
+    fn drop(&mut self) {
+        unsafe {
+            if self.manejador_evento_mostrar != 0 {
+                let _ = CloseHandle(self.manejador_evento_mostrar as HANDLE);
+            }
+            if self.manejador_mutex != 0 {
+                let _ = CloseHandle(self.manejador_mutex as HANDLE);
+            }
+        }
+    }
+}
+
+impl GuardiaInstanciaUnica {
+    /// Bloquea sin consumir CPU hasta que un segundo intento de abrir `glyph.exe` solicite mostrar Ajustes.
+    #[must_use]
+    pub fn esperar_solicitud_mostrar_ajustes(&self) -> bool {
+        if self.manejador_evento_mostrar == 0 {
+            return false;
+        }
+        unsafe {
+            WaitForSingleObject(self.manejador_evento_mostrar as HANDLE, INFINITE) == WAIT_OBJECT_0
+        }
+    }
+}
+
 struct ContextoHookLocal {
     emisor_eventos: Sender<EventoTeclado>,
     sugerencia_tab_activa: Arc<AtomicBool>,
+    sincronizador_inyeccion: Arc<SincronizadorInyeccion>,
 }
 
 thread_local! {
@@ -110,6 +192,7 @@ struct ControladorHiloHook {
 pub struct AdaptadorWindows {
     hilo_hook: Option<ControladorHiloHook>,
     ultimo_caret: Mutex<Option<UltimoCaretConocido>>,
+    sincronizador: Arc<SincronizadorInyeccion>,
 }
 
 impl std::fmt::Debug for AdaptadorWindows {
@@ -126,6 +209,51 @@ impl AdaptadorWindows {
         Self {
             hilo_hook: None,
             ultimo_caret: Mutex::new(None),
+            sincronizador: SincronizadorInyeccion::nuevo(),
+        }
+    }
+
+    #[must_use]
+    pub fn con_sincronizador(sincronizador: Arc<SincronizadorInyeccion>) -> Self {
+        Self {
+            hilo_hook: None,
+            ultimo_caret: Mutex::new(None),
+            sincronizador,
+        }
+    }
+
+    /// Adquiere el bloqueo global de instancia única en Windows.
+    /// Si ya hay una instancia de Glyph abierta, le envía señal para mostrar Ajustes y devuelve `None`.
+    #[must_use]
+    pub fn intentar_adquirir_instancia_unica() -> Option<GuardiaInstanciaUnica> {
+        let nombre_mutex: Vec<u16> = "Local\\ElytrasGlyphSingleInstanceMutex\0"
+            .encode_utf16()
+            .collect();
+        let nombre_evento: Vec<u16> = "Local\\ElytrasGlyphShowSettingsEvent\0"
+            .encode_utf16()
+            .collect();
+
+        unsafe {
+            let mutex = CreateMutexW(null_mut(), 0, nombre_mutex.as_ptr());
+            if mutex.is_null() {
+                return None;
+            }
+
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                let evento = CreateEventW(null_mut(), 0, 0, nombre_evento.as_ptr());
+                if !evento.is_null() {
+                    let _ = SetEvent(evento);
+                    let _ = CloseHandle(evento);
+                }
+                let _ = CloseHandle(mutex);
+                return None;
+            }
+
+            let evento = CreateEventW(null_mut(), 0, 0, nombre_evento.as_ptr());
+            Some(GuardiaInstanciaUnica {
+                manejador_mutex: mutex as isize,
+                manejador_evento_mostrar: evento as isize,
+            })
         }
     }
 
@@ -158,11 +286,17 @@ impl InterceptorTeclado for AdaptadorWindows {
         }
 
         let (tx_arranque, rx_arranque) = mpsc::sync_channel::<Result<u32, ErrorPlataforma>>(1);
+        let sincronizador_clon = Arc::clone(&self.sincronizador);
 
         let manejador = thread::Builder::new()
             .name("glyph-win32-keyboard-hook".to_string())
             .spawn(move || {
-                ejecutar_bucle_hook_win32(emisor_eventos, sugerencia_tab_activa, &tx_arranque);
+                ejecutar_bucle_hook_win32(
+                    emisor_eventos,
+                    sugerencia_tab_activa,
+                    sincronizador_clon,
+                    &tx_arranque,
+                );
             })
             .map_err(|err| {
                 ErrorPlataforma::FalloHookTeclado(format!(
@@ -217,31 +351,59 @@ impl InyectorTexto for AdaptadorWindows {
         caracteres_a_borrar: usize,
         reemplazo: &str,
     ) -> Result<(), ErrorPlataforma> {
-        if caracteres_a_borrar > 0 {
-            // Permite que la tecla delimitadora física (Espacio) termine de asentarse en la
-            // cola de mensajes de la aplicación activa antes de emitir los borrados VK_BACK.
-            thread::sleep(Duration::from_millis(12));
-            let lote_borrado = construir_lote_entradas_win32(caracteres_a_borrar, "");
-            enviar_lote_send_input(&lote_borrado)?;
+        let resultado = {
+            let _guardia = GuardiaInyeccion::iniciar(&self.sincronizador);
+
+            if caracteres_a_borrar > 0 {
+                thread::sleep(Duration::from_millis(2));
+                let lote_borrado = construir_lote_entradas_win32(caracteres_a_borrar, "");
+                enviar_lote_send_input(&lote_borrado)?;
+
+                if !reemplazo.is_empty() {
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
 
             if !reemplazo.is_empty() {
-                // Breve separación para que controles Chromium, Electron y WinUI 3 procesen
-                // el borrado antes de recibir las unidades UTF-16 KEYEVENTF_UNICODE.
-                thread::sleep(Duration::from_millis(8));
+                let lote_texto = construir_lote_entradas_win32(0, reemplazo);
+                enviar_lote_send_input(&lote_texto)?;
             }
+
+            Ok(())
+        };
+
+        // Si el usuario pulsó alguna tecla durante los ~4 ms del reemplazo, la re-inyecta en orden exacto.
+        let retenidas = self.sincronizador.extraer_retenidas();
+        if !retenidas.is_empty() {
+            let mut lote_cola = Vec::with_capacity(retenidas.len() * 2);
+            for unidad in retenidas {
+                lote_cola.push(crear_input_unicode(unidad, false));
+                lote_cola.push(crear_input_unicode(unidad, true));
+            }
+            let _ = enviar_lote_send_input(&lote_cola);
         }
 
-        if !reemplazo.is_empty() {
-            let lote_texto = construir_lote_entradas_win32(0, reemplazo);
-            enviar_lote_send_input(&lote_texto)?;
-        }
-
-        Ok(())
+        resultado
     }
 
     fn insertar_texto(&self, texto: &str) -> Result<(), ErrorPlataforma> {
-        let lote = construir_lote_entradas_win32(0, texto);
-        enviar_lote_send_input(&lote)
+        let resultado = {
+            let _guardia = GuardiaInyeccion::iniciar(&self.sincronizador);
+            let lote = construir_lote_entradas_win32(0, texto);
+            enviar_lote_send_input(&lote)
+        };
+
+        let retenidas = self.sincronizador.extraer_retenidas();
+        if !retenidas.is_empty() {
+            let mut lote_cola = Vec::with_capacity(retenidas.len() * 2);
+            for unidad in retenidas {
+                lote_cola.push(crear_input_unicode(unidad, false));
+                lote_cola.push(crear_input_unicode(unidad, true));
+            }
+            let _ = enviar_lote_send_input(&lote_cola);
+        }
+
+        resultado
     }
 }
 
@@ -445,6 +607,7 @@ impl AdaptadorMaterialVentana for AdaptadorWindows {
 fn ejecutar_bucle_hook_win32(
     emisor_eventos: Sender<EventoTeclado>,
     sugerencia_tab_activa: Arc<AtomicBool>,
+    sincronizador_inyeccion: Arc<SincronizadorInyeccion>,
     tx_arranque: &mpsc::SyncSender<Result<u32, ErrorPlataforma>>,
 ) {
     unsafe {
@@ -458,6 +621,7 @@ fn ejecutar_bucle_hook_win32(
             *celda.borrow_mut() = Some(ContextoHookLocal {
                 emisor_eventos,
                 sugerencia_tab_activa,
+                sincronizador_inyeccion,
             });
         });
 
@@ -515,6 +679,7 @@ unsafe extern "system" fn procedimiento_hook_teclado_ll(
                 };
 
                 let popup_activo = ctx.sugerencia_tab_activa.load(Ordering::Acquire);
+                let inyectando = ctx.sincronizador_inyeccion.en_curso.load(Ordering::Acquire);
 
                 if es_tecla_modificadora_pura(info_tecla.vkCode) {
                     if win_activo || (alt_activo && !alt_gr_activo) {
@@ -534,22 +699,34 @@ unsafe extern "system" fn procedimiento_hook_teclado_ll(
                     if debe_consumir_tecla {
                         ctx.sugerencia_tab_activa.store(false, Ordering::Release);
                     }
+                    let retener_espacio = inyectando && evento == EventoTeclado::Espacio;
+                    if retener_espacio {
+                        ctx.sincronizador_inyeccion.retener_texto(' ');
+                    }
                     let _ = ctx.emisor_eventos.send(evento);
-                    return debe_consumir_tecla;
+                    return debe_consumir_tecla || retener_espacio;
                 }
 
                 if let Some(caracter) =
                     traducir_caracter_unicode_seguro(info_tecla.vkCode, info_tecla.scanCode)
                 {
                     if caracter.is_alphabetic() || caracter == '-' {
+                        if inyectando {
+                            ctx.sincronizador_inyeccion.retener_texto(caracter);
+                        }
                         let _ = ctx.emisor_eventos.send(EventoTeclado::Caracter(caracter));
+                        return inyectando;
                     } else if matches!(
                         caracter,
                         '.' | ',' | ';' | ':' | '?' | '!' | '¿' | '¡' | ')' | ']' | '}' | '"'
                     ) {
+                        if inyectando {
+                            ctx.sincronizador_inyeccion.retener_texto(caracter);
+                        }
                         let _ = ctx
                             .emisor_eventos
                             .send(EventoTeclado::DelimitadorPuntuacion(caracter));
+                        return inyectando;
                     } else if !caracter.is_control() {
                         let _ = ctx.emisor_eventos.send(EventoTeclado::CambioContexto);
                     }

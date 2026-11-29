@@ -46,6 +46,8 @@ pub struct ProcesadorFlujoTeclado {
     sugerencia_visible: Option<SugerenciaTab>,
     bandera_tab_activa: Arc<AtomicBool>,
     caracteres_restantes_correccion: usize,
+    tras_punto_pegado: bool,
+    excluir_token_pegado: bool,
 }
 
 impl ProcesadorFlujoTeclado {
@@ -57,6 +59,8 @@ impl ProcesadorFlujoTeclado {
             sugerencia_visible: None,
             bandera_tab_activa,
             caracteres_restantes_correccion: 0,
+            tras_punto_pegado: false,
+            excluir_token_pegado: false,
         }
     }
 
@@ -80,20 +84,40 @@ impl ProcesadorFlujoTeclado {
         match evento {
             EventoTeclado::Caracter(c) => {
                 self.caracteres_restantes_correccion = 0;
+                if self.bufer_actual.is_empty() && self.tras_punto_pegado {
+                    self.excluir_token_pegado = true;
+                }
+                self.tras_punto_pegado = false;
+
                 if self.bufer_actual.chars().count() < LONGITUD_MAXIMA_BUFER_PALABRA {
                     self.bufer_actual.push(c);
+                }
+                if self.excluir_token_pegado {
+                    return Ok(self.actualizar_sugerencia(None));
                 }
                 let nueva = motor.sugerir_tab(&self.bufer_actual)?;
                 Ok(self.actualizar_sugerencia(nueva))
             }
 
             EventoTeclado::Espacio => {
-                self.caracteres_restantes_correccion = 0;
+                self.tras_punto_pegado = false;
+                if self.excluir_token_pegado {
+                    self.excluir_token_pegado = false;
+                    self.caracteres_restantes_correccion = 0;
+                    self.bufer_actual.clear();
+                    motor.reiniciar_contexto()?;
+                    return Ok(self.actualizar_sugerencia(None));
+                }
+
                 if self.bufer_actual.is_empty() {
+                    if self.caracteres_restantes_correccion > 0 {
+                        self.caracteres_restantes_correccion += 1;
+                    }
                     let prediccion = motor.sugerir_tab("")?;
                     return Ok(self.actualizar_sugerencia(prediccion));
                 }
 
+                self.caracteres_restantes_correccion = 0;
                 let palabra = std::mem::take(&mut self.bufer_actual);
                 let resultado = motor.procesar_espacio(&palabra)?;
 
@@ -121,29 +145,64 @@ impl ProcesadorFlujoTeclado {
                 Ok(self.actualizar_sugerencia(prediccion_siguiente))
             }
 
-            EventoTeclado::DelimitadorPuntuacion(_signo) => {
-                self.caracteres_restantes_correccion = 0;
+            EventoTeclado::DelimitadorPuntuacion(signo) => {
+                if self.excluir_token_pegado {
+                    self.bufer_actual.clear();
+                    self.excluir_token_pegado = false;
+                    self.caracteres_restantes_correccion = 0;
+                    self.tras_punto_pegado = matches!(signo, '.' | ':');
+                    motor.reiniciar_contexto()?;
+                    return Ok(self.actualizar_sugerencia(None));
+                }
+
                 if !self.bufer_actual.is_empty() {
                     let palabra = std::mem::take(&mut self.bufer_actual);
-                    if motor.indice().contiene_palabra_exacta(&palabra) {
-                        let _ = motor.procesar_espacio(&palabra)?;
+                    let resultado = motor.procesar_espacio(&palabra)?;
+
+                    if let DecisionEspacio::Reemplazar {
+                        original,
+                        correccion,
+                        ..
+                    } = resultado.decision
+                    {
+                        let prefijo_comun = caracteres_prefijo_comun_exacto(&original, &correccion);
+                        let letras_origen_restantes =
+                            original.chars().count().saturating_sub(prefijo_comun);
+                        let sufijo_correccion: String =
+                            correccion.chars().skip(prefijo_comun).collect();
+
+                        let total_a_borrar = letras_origen_restantes + 1;
+                        let texto_a_insertar = format!("{sufijo_correccion}{signo}");
+                        inyector.reemplazar_palabra(total_a_borrar, &texto_a_insertar)?;
+                        self.caracteres_restantes_correccion = correccion.chars().count() + 1;
+                    } else {
+                        self.caracteres_restantes_correccion = 0;
                     }
+                } else {
+                    self.caracteres_restantes_correccion = 0;
                 }
-                motor.reiniciar_contexto()?;
+
+                self.tras_punto_pegado = matches!(signo, '.' | ':');
+                motor.cortar_cadena_bigrama();
                 Ok(self.actualizar_sugerencia(None))
             }
 
             EventoTeclado::Retroceso => {
+                self.tras_punto_pegado = false;
                 if !self.bufer_actual.is_empty() {
                     self.bufer_actual.pop();
-                    let sugerencia = if self.bufer_actual.is_empty() {
-                        None
-                    } else {
-                        motor.sugerir_tab(&self.bufer_actual)?
-                    };
+                    if self.bufer_actual.is_empty() {
+                        self.excluir_token_pegado = false;
+                        return Ok(self.actualizar_sugerencia(None));
+                    }
+                    if self.excluir_token_pegado {
+                        return Ok(self.actualizar_sugerencia(None));
+                    }
+                    let sugerencia = motor.sugerir_tab(&self.bufer_actual)?;
                     return Ok(self.actualizar_sugerencia(sugerencia));
                 }
 
+                self.excluir_token_pegado = false;
                 if self.caracteres_restantes_correccion > 0 {
                     let _ = motor.notificar_borrado_post_correccion()?;
                     self.caracteres_restantes_correccion =
@@ -154,6 +213,8 @@ impl ProcesadorFlujoTeclado {
             }
 
             EventoTeclado::Suprimir => {
+                self.tras_punto_pegado = false;
+                self.excluir_token_pegado = false;
                 if self.caracteres_restantes_correccion > 0 {
                     let _ = motor.notificar_borrado_post_correccion()?;
                     self.caracteres_restantes_correccion = 0;
@@ -163,6 +224,8 @@ impl ProcesadorFlujoTeclado {
             }
 
             EventoTeclado::DeshacerAtajo => {
+                self.tras_punto_pegado = false;
+                self.excluir_token_pegado = false;
                 self.caracteres_restantes_correccion = 0;
                 self.bufer_actual.clear();
                 let _ = motor.notificar_deshacer_atajo()?;
@@ -170,6 +233,8 @@ impl ProcesadorFlujoTeclado {
             }
 
             EventoTeclado::AceptarSugerenciaTab => {
+                self.tras_punto_pegado = false;
+                self.excluir_token_pegado = false;
                 self.caracteres_restantes_correccion = 0;
                 let Some(sugerencia) = self.sugerencia_visible.take() else {
                     self.bandera_tab_activa.store(false, Ordering::Release);
@@ -209,6 +274,8 @@ impl ProcesadorFlujoTeclado {
             }
 
             EventoTeclado::CambioContexto => {
+                self.tras_punto_pegado = false;
+                self.excluir_token_pegado = false;
                 self.caracteres_restantes_correccion = 0;
                 self.bufer_actual.clear();
                 motor.reiniciar_contexto()?;
@@ -407,6 +474,76 @@ mod pruebas {
         assert_eq!(
             inyector.historial(),
             vec![(3, "la ".to_string()), (3, "ía ".to_string())]
+        );
+    }
+
+    #[test]
+    fn flujo_autocorrije_en_coma_y_punto_pero_respeta_extensiones_pegadas() {
+        let almacen = AlmacenSqlite::abrir_en_memoria().expect("SQLite en memoria");
+        let mut motor = MotorAutocorreccion::nuevo(
+            almacen,
+            ConfiguracionSymSpell::default(),
+            ConfiguracionDecision::default(),
+            [
+                ("difícil", 24_000),
+                ("fácil", 28_000),
+                ("es", 95_000),
+                ("con", 90_000),
+            ],
+        )
+        .expect("motor");
+
+        let bandera = Arc::new(AtomicBool::new(false));
+        let mut procesador = ProcesadorFlujoTeclado::nuevo(bandera);
+        let inyector = InyectorGrabador::default();
+
+        // 1. "dificil," -> reemplaza "icil," (5 chars) por "ícil,"
+        for c in "dificil".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("letra");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::DelimitadorPuntuacion(','), &mut motor, &inyector)
+            .expect("coma");
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("espacio tras coma");
+
+        // 2. "facil." -> reemplaza "acil." (5 chars) por "ácil."
+        for c in "facil".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("letra");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::DelimitadorPuntuacion('.'), &mut motor, &inyector)
+            .expect("punto");
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("espacio tras punto");
+
+        // 3. "main.rs " y "sitio.com " -> tras '.' sin espacio NO debe autocorregir "rs" -> "es" ni "com" -> "con"
+        for c in "main".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("main");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::DelimitadorPuntuacion('.'), &mut motor, &inyector)
+            .expect("punto archivo");
+        for c in "rs".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("extensión rs");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("espacio tras extensión");
+
+        assert_eq!(
+            inyector.historial(),
+            vec![(5, "ícil,".to_string()), (5, "ácil.".to_string())]
         );
     }
 }

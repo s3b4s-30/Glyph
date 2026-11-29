@@ -53,8 +53,11 @@ pub const COSTO_ROCE_TECLA_VECINA: f64 = 0.50;
 /// Costo de invertir dos letras separadas por un carácter intermedio (`meroja` -> `mejora`).
 pub const COSTO_METATESIS_CERCANA: f64 = 0.72;
 
-/// Costo estándar de omitir o insertar un carácter no repetido.
-pub const COSTO_INSERCION_O_BORRADO: f64 = 0.85;
+/// Costo de omitir involuntariamente una letra al escribir rápido palabras medianas o largas (`resultdo` -> `resultado`).
+pub const COSTO_OMISION_RAPIDA: f64 = 0.72;
+
+/// Costo estándar de insertar en palabras cortas o borrar una letra aislada no vecina.
+pub const COSTO_INSERCION_O_BORRADO: f64 = 0.90;
 
 /// Devuelve el carácter base sin tilde ni diéresis para vocales del español,
 /// manteniendo diferenciada la letra `ñ` en el plano físico del teclado.
@@ -291,6 +294,8 @@ pub fn distancia_edicion_qwerty(escrita: &str, candidata: &str) -> f64 {
                     && origen_pila[i - 1] == destino_pila[j - 1]
                 {
                     COSTO_LETRA_DUPLICADA
+                } else if n >= 5 {
+                    COSTO_OMISION_RAPIDA
                 } else {
                     COSTO_INSERCION_O_BORRADO
                 };

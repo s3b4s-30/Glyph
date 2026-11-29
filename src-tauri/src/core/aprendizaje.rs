@@ -381,6 +381,12 @@ impl MotorAutocorreccion {
         Ok(())
     }
 
+    /// Corta la predicción de bigramas tras un signo de puntuación (`,`, `.`, `;`, `:`)
+    /// conservando intacta la ventana de rechazo si la palabra previa acaba de autocorregirse.
+    pub fn cortar_cadena_bigrama(&mut self) {
+        self.ultima_palabra_confirmada = None;
+    }
+
     /// Exporta todo el conocimiento aprendido a JSON.
     pub fn exportar_json(&self) -> Result<String, ErrorNucleo> {
         self.almacen.exportar_json()

@@ -921,6 +921,94 @@ mod pruebas_casos_reales_espanol {
         let tab_con_typo = indice
             .sugerir_completado_tab(&motor, "funbcio")
             .expect("debe mantener sugerencia Tab aun con desliz intermedio");
-        assert!(tab_con_typo.texto.starts_with("funcion"));
+        assert!(
+            normalizar_para_prefijo(&tab_con_typo.texto).starts_with("funcion"),
+            "se obtuvo: {}",
+            tab_con_typo.texto
+        );
+    }
+
+    #[test]
+    fn supera_bateria_completa_cuatro_bloques_prueba_real() {
+        let mut indice =
+            IndiceSymSpell::nuevo(ConfiguracionSymSpell::default()).expect("configuración válida");
+        indice.insertar_lote(iterar_lexico_espanol_inicial());
+        let motor = MotorDecision::default();
+
+        // 1. Todas las palabras mal escritas de los 4 bloques de prueba real
+        let errores_esperados = [
+            ("queria", "quería"),
+            ("aplicasion", "aplicación"),
+            ("funbciona", "funciona"),
+            ("tambiem", "también"),
+            ("remplaza", "reemplaza"),
+            ("gustaria", "gustaría"),
+            ("resultdo", "resultado"),
+            ("aroz", "arroz"),
+            ("solucoin", "solución"),
+            ("rapida", "rápida"),
+            ("meroja", "mejora"),
+            ("registerado", "registrado"),
+            ("gaurdado", "guardado"),
+            ("falzo", "falso"),
+            ("dificil", "difícil"),
+            ("facil", "fácil"),
+            ("autocrrector", "autocorrector"),
+        ];
+
+        for (mal, bien) in errores_esperados {
+            match indice.evaluar_palabra_espacio(&motor, mal) {
+                DecisionEspacio::Reemplazar { correccion, .. } => {
+                    assert_eq!(
+                        correccion, bien,
+                        "en '{mal}' se esperaba '{bien}', pero dio '{correccion}'"
+                    );
+                }
+                otra => panic!("en '{mal}' se esperaba reemplazo a '{bien}', pero dio: {otra:?}"),
+            }
+        }
+
+        // "mejoar" debe corregirse a una forma válida de mejorar/mejora (sin quedarse sin corregir)
+        match indice.evaluar_palabra_espacio(&motor, "mejoar") {
+            DecisionEspacio::Reemplazar { correccion, .. } => {
+                assert!(
+                    correccion == "mejora" || correccion == "mejorar",
+                    "corrección inesperada para 'mejoar': {correccion}"
+                );
+            }
+            otra => panic!("'mejoar' debía corregirse y devolvió: {otra:?}"),
+        }
+
+        // 2. Ninguna palabra correcta de los 4 bloques debe sufrir falsos positivos
+        for palabra_sana in [
+            "Ayer",
+            "Dame",
+            "Hoy",
+            "parar",
+            "para",
+            "letras",
+            "palabras",
+            "casa",
+            "caza",
+            "paso",
+            "mal",
+            "escritorio",
+            "arroz",
+            "vecino",
+            "mejor",
+            "sistema",
+            "carpeta",
+            "claro",
+            "momento",
+            "buena",
+        ] {
+            assert_eq!(
+                indice.evaluar_palabra_espacio(&motor, palabra_sana),
+                DecisionEspacio::NoModificar {
+                    motivo: crate::core::decision::MotivoNoModificar::PalabraYaValida
+                },
+                "falso positivo detectado sobre palabra válida '{palabra_sana}'"
+            );
+        }
     }
 }

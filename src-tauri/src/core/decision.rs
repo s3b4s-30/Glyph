@@ -196,10 +196,18 @@ impl MotorDecision {
             self.configuracion.costo_maximo_espacio,
             longitud_escrita,
         );
+        let proteger_inicial_propia = es_titulo_corto_vulnerable(palabra_escrita, longitud_escrita);
+        let inicial_escrita_norm = normalizar_para_prefijo(palabra_escrita).chars().next();
 
         let mut evaluadas: Vec<(&CandidataLexica, f64, f64)> = candidatas
             .iter()
             .filter_map(|candidata| {
+                if proteger_inicial_propia
+                    && normalizar_para_prefijo(&candidata.palabra).chars().next()
+                        != inicial_escrita_norm
+                {
+                    return None;
+                }
                 let costo = distancia_edicion_qwerty(palabra_escrita, &candidata.palabra);
                 if costo <= 0.0 || costo > costo_tope {
                     return None;
@@ -470,6 +478,20 @@ fn misma_palabra_sin_mayusculas(a: &str, b: &str) -> bool {
         .eq(b.chars().flat_map(char::to_lowercase))
 }
 
+/// Detecta palabras cortas (`<= 5` letras) escritas con mayúscula inicial y resto en minúsculas
+/// (ej. nombres propios cortos como `"Sara"`, `"Juan"`, `"Mateo"` o inicios de frase cortos)
+/// para evitar sustituir su letra inicial por otra consonante distinta.
+fn es_titulo_corto_vulnerable(palabra: &str, longitud_caracteres: usize) -> bool {
+    if !(2..=5).contains(&longitud_caracteres) {
+        return false;
+    }
+    let mut iter = palabra.chars();
+    let Some(primera) = iter.next() else {
+        return false;
+    };
+    primera.is_uppercase() && iter.all(|c| !c.is_uppercase())
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -622,5 +644,34 @@ mod pruebas {
 
         assert_eq!(siguiente.texto, "gracias");
         assert_eq!(siguiente.modo, ModoSugerenciaTab::PrediccionSiguientePalabra);
+    }
+
+    #[test]
+    fn espacio_protege_inicial_mayuscula_corta_de_falsos_positivos() {
+        let motor = MotorDecision::default();
+
+        // Nombres propios o inicios cortos ("Sara", "Dame" si no estuviera) nunca cambian su consonante inicial
+        let decision_nombre = motor.evaluar_espacio(
+            "Sara",
+            false,
+            &[CandidataLexica::nueva("para", 65_000)],
+        );
+        assert_eq!(
+            decision_nombre,
+            DecisionEspacio::NoModificar {
+                motivo: MotivoNoModificar::SinCandidatasConfiables
+            }
+        );
+
+        // Pero cuando la inicial coincide ("Aroz" -> "Arroz"), sí corrige respetando la mayúscula
+        let decision_misma_inicial = motor.evaluar_espacio(
+            "Aroz",
+            false,
+            &[CandidataLexica::nueva("arroz", 22_000)],
+        );
+        match decision_misma_inicial {
+            DecisionEspacio::Reemplazar { correccion, .. } => assert_eq!(correccion, "Arroz"),
+            otra => panic!("se esperaba 'Arroz', se obtuvo: {otra:?}"),
+        }
     }
 }

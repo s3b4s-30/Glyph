@@ -62,6 +62,7 @@ hay	34470
 bueno	34000
 decir	34000
 él	34000
+resultado	34000
 sin	34000
 tengo	34000
 ver	34000
@@ -125,6 +126,8 @@ toda	29000
 misma	28520
 además	28000
 cada	28000
+dame	28000
+dime	28000
 eres	28000
 estado	28000
 estamos	28000
@@ -133,6 +136,7 @@ fueron	28000
 grande	28000
 mucho	28000
 poner	28000
+resultados	28000
 sabe	28000
 solo	28000
 somos	28000
@@ -147,6 +151,7 @@ dicho	27000
 entonces	27000
 estaba	27000
 hacen	27000
+hacerlo	27000
 mayor	27000
 nunca	27000
 otra	27000
@@ -192,6 +197,7 @@ sabes	25231
 alto	25000
 conocer	25000
 dado	25000
+dale	25000
 dicen	25000
 diferente	25000
 dio	25000
@@ -226,10 +232,13 @@ actual	24000
 ahí	24000
 antes	24000
 casi	24000
+darle	24000
+dile	24000
 entiendo	24000
 especial	24000
 hacemos	24000
 hacía	24000
+haz	24000
 hice	24000
 hubo	24000
 iba	24000
@@ -258,7 +267,9 @@ tenían	24000
 tenido	24000
 total	24000
 ustedes	24000
+ven	24000
 veo	24000
+verlo	24000
 vio	24000
 cierta	23920
 clara	23920
@@ -285,6 +296,7 @@ contenido	23000
 contra	23000
 correcto	23000
 cree	23000
+decirle	23000
 difícil	23000
 digo	23000
 disponible	23000
@@ -316,6 +328,7 @@ según	23000
 siendo	23000
 siento	23000
 social	23000
+ten	23000
 tuve	23000
 única	23000
 útil	23000
@@ -560,6 +573,7 @@ dato	22000
 deber	22000
 década	22000
 decía	22000
+decirlo	22000
 declarar	22000
 dedicar	22000
 dedo	22000
@@ -778,6 +792,7 @@ interfaz	22000
 inversión	22000
 invitar	22000
 irá	22000
+irse	22000
 jardín	22000
 jefe	22000
 joven	22000
@@ -988,6 +1003,7 @@ plaza	22000
 pluma	22000
 poema	22000
 pollo	22000
+pon	22000
 practicar	22000
 precio	22000
 precisar	22000
@@ -1063,7 +1079,6 @@ respetar	22000
 respirar	22000
 respuesta	22000
 restaurar	22000
-resultado	22000
 resultar	22000
 resumen	22000
 retirar	22000
@@ -1192,10 +1207,10 @@ vecina	22000
 vecindad	22000
 vecino	22000
 vemos	22000
-ven	22000
 ventana	22000
 verdura	22000
 verificar	22000
+verla	22000
 versión	22000
 vestido	22000
 vi	22000
@@ -1261,6 +1276,7 @@ atención	21000
 autenticación	21000
 automatización	21000
 autorización	21000
+ayúdame	21000
 básico	21000
 beber	21000
 blanco	21000
@@ -1413,6 +1429,7 @@ gestión	21000
 grabación	21000
 graduación	21000
 habría	21000
+hacerla	21000
 haga	21000
 identificación	21000
 ilusión	21000
@@ -1644,6 +1661,7 @@ vender	21000
 ventilación	21000
 verificación	21000
 ves	21000
+vete	21000
 vibración	21000
 viejo	21000
 vinculación	21000
@@ -1681,6 +1699,7 @@ arquitectura	20000
 asiento	20000
 atender	20000
 atribuir	20000
+autocorrector	20000
 automático	20000
 autoridad	20000
 capacidad	20000
@@ -1708,8 +1727,12 @@ crecimiento	20000
 cumplimiento	20000
 curiosidad	20000
 dada	20000
+darme	20000
+darte	20000
 debilidad	20000
 decimos	20000
+decirme	20000
+decirte	20000
 densidad	20000
 departamento	20000
 descubrimiento	20000
@@ -1761,6 +1784,7 @@ global	20000
 habilidad	20000
 habrá	20000
 haría	20000
+hazme	20000
 honestidad	20000
 huir	20000
 humanidad	20000
@@ -1814,6 +1838,7 @@ pierde	20000
 pocos	20000
 podido	20000
 podrían	20000
+ponerlo	20000
 pongo	20000
 popularidad	20000
 portabilidad	20000
@@ -1834,6 +1859,7 @@ proximidad	20000
 publicidad	20000
 puedan	20000
 puntualidad	20000
+quédate	20000
 querido	20000
 quisiera	20000
 rápidos	20000
@@ -1874,6 +1900,7 @@ variedad	20000
 veía	20000
 velocidad	20000
 verdadero	20000
+verte	20000
 vienen	20000
 vieron	20000
 visibilidad	20000
@@ -2174,6 +2201,7 @@ próximos	19200
 públicos	19200
 allá	19000
 ambos	19000
+autocorrección	19000
 azul	19000
 cae	19000
 características	19000
@@ -2188,6 +2216,7 @@ convirtió	19000
 creemos	19000
 creen	19000
 cuanto	19000
+cuéntame	19000
 daba	19000
 dando	19000
 dará	19000
@@ -2210,8 +2239,10 @@ estable	19000
 establecido	19000
 estaría	19000
 estuve	19000
+fíjate	19000
 físico	19000
 fuiste	19000
+hacerme	19000
 haré	19000
 hicimos	19000
 iban	19000
@@ -2219,6 +2250,7 @@ ideal	19000
 increíble	19000
 inteligente	19000
 introducir	19000
+irme	19000
 legal	19000
 leyendo	19000
 leyó	19000
@@ -2232,6 +2264,7 @@ oscuro	19000
 pendiente	19000
 perdida	19000
 perdón	19000
+perdóname	19000
 poca	19000
 político	19000
 ponemos	19000
@@ -2256,12 +2289,14 @@ teniendo	19000
 traducir	19000
 trajo	19000
 través	19000
+usarlo	19000
 vacío	19000
 vea	19000
 vengo	19000
 venía	19000
 verá	19000
 verde	19000
+verme	19000
 visible	19000
 visual	19000
 vuelven	19000
@@ -2792,7 +2827,6 @@ reglas	18500
 relojes	18500
 respaldos	18500
 respuestas	18500
-resultados	18500
 resumenes	18500
 reuniones	18500
 ríos	18500
@@ -4015,7 +4049,6 @@ resulta	18040
 resultamos	18040
 resultan	18040
 resultas	18040
-resulto	18040
 retira	18040
 retiramos	18040
 retiran	18040
@@ -4210,11 +4243,14 @@ voto	18040
 vuelan	18040
 vuelo	18040
 acá	18000
+acuérdate	18000
 adicional	18000
 alguno	18000
 antiguo	18000
 atiende	18000
+avísame	18000
 breve	18000
+cambiarlo	18000
 clásico	18000
 comercial	18000
 cómodo	18000
@@ -4228,32 +4264,42 @@ crítico	18000
 cuál	18000
 cuales	18000
 damos	18000
+danos	18000
 daría	18000
+darnos	18000
 das	18000
 desaparece	18000
 desapareció	18000
 detiene	18000
 dinámico	18000
+dinos	18000
+discúlpame	18000
 dormido	18000
 duerme	18000
 eficiente	18000
 entendió	18000
 éramos	18000
 esas	18000
+espérame	18000
 estableció	18000
 estando	18000
 estén	18000
 evidente	18000
+explícame	18000
 funcional	18000
 grave	18000
+guardarlo	18000
+hacerte	18000
 hiciste	18000
 histórico	18000
+imagínate	18000
 independiente	18000
 individual	18000
 interior	18000
 introduce	18000
 iré	18000
 iría	18000
+irnos	18000
 leen	18000
 lento	18000
 lógico	18000
@@ -4271,11 +4317,13 @@ pareció	18000
 permanente	18000
 pobre	18000
 pocas	18000
+ponerme	18000
 ponga	18000
 ponía	18000
 prefieren	18000
 prefieres	18000
 probable	18000
+probarlo	18000
 producido	18000
 próximas	18000
 públicas	18000
@@ -5014,21 +5062,27 @@ voló	17160
 votó	17160
 cosa	17072
 mismamente	17050
+abrirlo	17000
 agradable	17000
 ambas	17000
 atendido	17000
+autocompletar	17000
 caído	17000
 caro	17000
+cerrarlo	17000
 científico	17000
 contigo	17000
+corregirlo	17000
 creído	17000
 creyó	17000
+dámelo	17000
 defiende	17000
 detenido	17000
 detuvo	17000
 devolvió	17000
 devuelto	17000
 devuelven	17000
+dímelo	17000
 disculpa	17000
 encender	17000
 encendido	17000
@@ -5043,14 +5097,20 @@ introducido	17000
 leemos	17000
 leí	17000
 leo	17000
+levántate	17000
 leyeron	17000
+mejorarlo	17000
+míralo	17000
+muéstrame	17000
 ofrecido	17000
 ojalá	17000
 óptimo	17000
+pásame	17000
 pierden	17000
 pondrá	17000
 pones	17000
 poniendo	17000
+ponme	17000
 portátil	17000
 potente	17000
 preferimos	17000
@@ -5066,6 +5126,7 @@ salí	17000
 saliendo	17000
 sensible	17000
 sentí	17000
+siéntate	17000
 sugerido	17000
 sugieren	17000
 sugiero	17000
@@ -5562,6 +5623,7 @@ atribuyes	16000
 atribuyo	16000
 automáticos	16000
 barato	16000
+cámbialo	16000
 cercanos	16000
 concluye	16000
 concluyen	16000
@@ -5614,6 +5676,7 @@ fluyes	16000
 fluyo	16000
 frecuentes	16000
 gris	16000
+guárdalo	16000
 huye	16000
 huyen	16000
 huyes	16000
@@ -5654,6 +5717,7 @@ posterior	16000
 prácticos	16000
 prefirió	16000
 primario	16000
+pruébalo	16000
 razonable	16000
 recientes	16000
 reconozco	16000
@@ -5672,6 +5736,7 @@ terrible	16000
 traigo	16000
 transparente	16000
 tuviste	16000
+úsalo	16000
 válidos	16000
 vayas	16000
 verdaderos	16000
@@ -7075,6 +7140,7 @@ vistiendo	15050
 adaptativo	15000
 anoche	15000
 automáticas	15000
+bórralo	15000
 capaces	15000
 cercanas	15000
 cuántos	15000
@@ -7084,6 +7150,7 @@ estrecho	15000
 exactas	15000
 felices	15000
 fiel	15000
+házmelo	15000
 inactivo	15000
 invisible	15000
 leve	15000
@@ -7884,6 +7951,7 @@ prudente	14000
 quieto	14000
 sustituí	14000
 sustituyendo	14000
+tenme	14000
 tuya	14000
 tuyo	14000
 policía	13951
@@ -15332,12 +15400,10 @@ cámara	7105
 iglesia	7094
 derecha	7088
 ministro	7083
-uh	7077
 caja	7014
 inocentemente	7000
 prudentemente	7000
 club	6983
-haz	6965
 accidente	6950
 cualquiera	6901
 david	6899
@@ -15415,13 +15481,11 @@ víctima	6094
 basura	6080
 nave	6060
 maldición	6049
-io	6032
 locura	6030
 juro	6029
 prisión	6029
 parís	6013
 bar	5992
-ten	5958
 américa	5954
 infierno	5953
 caliente	5939
@@ -15495,7 +15559,6 @@ aspecto	5367
 trasero	5360
 henry	5359
 apuesto	5351
-verme	5350
 diablo	5342
 fútbol	5339
 viernes	5336
@@ -15694,7 +15757,6 @@ pelear	4312
 doce	4310
 personaje	4310
 contento	4294
-in	4294
 moral	4293
 parecido	4290
 tráfico	4286
@@ -15745,10 +15807,8 @@ preciosa	4103
 agujero	4101
 despacho	4101
 india	4101
-to	4097
 campamento	4095
 noviembre	4093
-pon	4091
 genio	4079
 aventura	4078
 conde	4070
@@ -15955,6 +16015,7 @@ costumbre	3508
 guía	3507
 impacto	3506
 alarma	3505
+resulto	3500
 cabe	3495
 pesadilla	3495
 parlamento	3492
@@ -16149,7 +16210,6 @@ gravedad	3131
 periodo	3131
 mediodía	3130
 tragedia	3129
-do	3126
 policial	3126
 combustible	3125
 paraíso	3125
@@ -16191,7 +16251,6 @@ adorable	3080
 golf	3078
 harto	3078
 seco	3077
-mate	3076
 ciclo	3074
 condenado	3074
 expediente	3073
@@ -16290,7 +16349,6 @@ portavoz	2939
 guitarra	2937
 prisionero	2937
 collar	2936
-on	2936
 derrota	2935
 contexto	2934
 grano	2933
@@ -16440,7 +16498,6 @@ criterio	2750
 despejado	2750
 rutina	2750
 decreto	2749
-man	2747
 exceso	2746
 corredor	2740
 azar	2737
@@ -16630,7 +16687,6 @@ ficción	2528
 corea	2527
 rollo	2527
 tela	2527
-so	2526
 trabajador	2526
 consuelo	2524
 apartado	2523
@@ -16703,7 +16759,6 @@ vientre	2459
 afortunadamente	2457
 generoso	2457
 basada	2456
-am	2455
 cebolla	2455
 descenso	2455
 miente	2455
@@ -16756,7 +16811,6 @@ religioso	2413
 afecto	2412
 pasear	2412
 misterioso	2411
-re	2411
 récord	2410
 besar	2409
 timbre	2409
@@ -16942,7 +16996,6 @@ humedad	2261
 injusto	2261
 convención	2259
 rifle	2258
-et	2256
 retorno	2256
 ajedrez	2255
 abandono	2254
@@ -16958,7 +17011,6 @@ basa	2242
 normalidad	2240
 previo	2239
 portal	2236
-na	2235
 balance	2234
 portero	2233
 excepcional	2232
@@ -16970,7 +17022,6 @@ persecución	2227
 fotógrafo	2226
 multa	2226
 serena	2226
-dí	2225
 envidia	2225
 estima	2225
 paloma	2224
@@ -17068,7 +17119,6 @@ ambición	2156
 martillo	2156
 balcón	2155
 clan	2154
-be	2153
 interpretar	2153
 radar	2153
 brutal	2151
@@ -17146,7 +17196,6 @@ bruto	2104
 mecánica	2104
 varón	2103
 telegrama	2102
-cd	2101
 caracas	2100
 gallo	2100
 acostado	2099
@@ -17272,7 +17321,6 @@ psicópata	2024
 ajá	2023
 ansioso	2022
 fino	2022
-ll	2022
 post	2022
 bata	2021
 acoso	2019
@@ -18120,7 +18168,6 @@ callada	1663
 cavar	1663
 herrera	1663
 alá	1662
-fu	1662
 aviación	1660
 invertido	1660
 preservar	1660
@@ -18801,7 +18848,6 @@ clemente	1457
 ente	1457
 referéndum	1457
 regularmente	1457
-ta	1457
 temblar	1457
 verdugo	1457
 enigma	1456
@@ -18854,7 +18900,6 @@ atar	1440
 previsión	1440
 relevo	1440
 evacuar	1439
-home	1439
 idéntico	1439
 locutor	1439
 morder	1439
@@ -18864,7 +18909,6 @@ panda	1438
 reno	1438
 sostenido	1438
 asiático	1437
-ce	1437
 doctorado	1437
 razonamiento	1437
 ardilla	1436
@@ -19082,7 +19126,6 @@ franja	1379
 intacto	1379
 paradoja	1379
 refuerzo	1379
-ad	1378
 administrar	1378
 aria	1378
 potencialmente	1378
@@ -19397,7 +19440,6 @@ nata	1309
 descontento	1308
 omega	1308
 vacante	1308
-xi	1308
 amplitud	1307
 chupa	1307
 presenciar	1307
@@ -19453,7 +19495,6 @@ moralidad	1296
 raramente	1296
 amnesia	1295
 directivo	1295
-fi	1295
 liza	1295
 rendido	1295
 adelantar	1294
@@ -19489,7 +19530,6 @@ liberalismo	1290
 managua	1290
 utopía	1290
 ventura	1290
-ca	1289
 conmovedor	1289
 consistencia	1289
 empujón	1289
@@ -19542,7 +19582,6 @@ faz	1281
 hindú	1281
 presentador	1281
 progresista	1281
-bi	1280
 paranoia	1280
 parcela	1279
 sudar	1279
@@ -19802,7 +19841,6 @@ aprisa	1229
 apto	1229
 calificar	1229
 drenaje	1229
-hi	1229
 diferencial	1228
 escotilla	1228
 lágrima	1228
@@ -20133,7 +20171,6 @@ borrachera	1171
 gaza	1171
 guido	1171
 manuela	1171
-pi	1171
 someter	1171
 súbitamente	1171
 vagamente	1171
@@ -20430,7 +20467,6 @@ castor	1124
 caudal	1124
 diminuto	1124
 jengibre	1124
-ea	1123
 ende	1123
 fénix	1123
 filosófico	1123
@@ -20443,7 +20479,6 @@ legislador	1122
 rigidez	1122
 túnica	1122
 delicia	1121
-her	1121
 indefinidamente	1121
 infinitamente	1121
 inserción	1121
@@ -20540,7 +20575,6 @@ ministerial	1106
 peregrino	1106
 refrescante	1106
 caimán	1105
-fa	1105
 inercia	1105
 mascar	1105
 naufragio	1105
@@ -20609,7 +20643,6 @@ dentadura	1097
 interrogación	1097
 magnate	1097
 minera	1097
-mu	1097
 recrear	1097
 anal	1096
 antelación	1096
@@ -20752,7 +20785,6 @@ revertir	1077
 torna	1077
 barman	1076
 botiquín	1076
-ch	1076
 cuatrocientos	1076
 divinidad	1076
 estadía	1076
@@ -20839,7 +20871,6 @@ recobrar	1065
 siniestra	1065
 granito	1064
 mauro	1064
-ne	1064
 surrealista	1064
 torpeza	1064
 transportador	1064
@@ -21321,7 +21352,6 @@ diva	998
 vajilla	998
 apóstol	997
 avería	997
-bu	997
 clavar	997
 confección	997
 guiño	997
@@ -21634,7 +21664,6 @@ subsistencia	960
 aplaudir	959
 grillo	959
 iceberg	959
-ka	959
 oráculo	959
 presunción	959
 túnez	959
@@ -21735,7 +21764,6 @@ reforzado	947
 tenebroso	947
 ademán	946
 adición	946
-ar	946
 conocedor	946
 coquetear	946
 dino	946
@@ -21759,7 +21787,6 @@ reverso	945
 robusto	945
 secreción	945
 sensorial	945
-ye	945
 autoritario	944
 canon	944
 mediador	944
@@ -21883,7 +21910,6 @@ impenetrable	930
 inca	930
 preciosidad	930
 tejer	930
-aj	929
 chequear	929
 equilibrar	929
 éter	929
@@ -22172,7 +22198,6 @@ cupón	900
 disparada	900
 escalofrío	900
 inaugurar	900
-ju	900
 nominal	900
 palomino	900
 péndulo	900
@@ -22441,7 +22466,6 @@ reabrir	874
 respetuosamente	874
 bocazas	873
 bombardero	873
-cu	873
 deserción	873
 dorso	873
 genérico	873
@@ -22561,7 +22585,6 @@ cáliz	862
 chusma	862
 desintegración	862
 implícito	862
-pe	862
 croata	861
 cuco	861
 ferroviario	861
@@ -23018,7 +23041,6 @@ metrópoli	824
 pal	824
 paranormal	824
 planchar	824
-ro	824
 tanga	824
 váter	824
 barandilla	823
@@ -23208,7 +23230,6 @@ informador	808
 litigio	808
 ensayado	807
 erróneamente	807
-oil	807
 preferente	807
 rufián	807
 subyacente	807
@@ -24563,7 +24584,6 @@ incidir	704
 indecisión	704
 liberador	704
 nutrido	704
-pu	704
 pulmonía	704
 quid	704
 racionalmente	704
@@ -25591,7 +25611,6 @@ desánimo	639
 despachar	639
 dix	639
 episcopado	639
-ge	639
 inoxidable	639
 relicario	639
 separatista	639
@@ -26484,7 +26503,6 @@ llana	588
 perecer	588
 pesadez	588
 quórum	588
-rh	588
 satén	588
 abrupto	587
 blindada	587
@@ -28084,7 +28102,6 @@ plumero	511
 sistematización	511
 sustentación	511
 tauromaquia	511
-za	511
 alud	510
 avaricioso	510
 borrachín	510
@@ -28787,7 +28804,6 @@ mojigato	413
 narcótico	413
 prematrimonial	413
 compresa	412
-fame	412
 polonio	412
 tortazo	412
 acalorado	411
@@ -28915,7 +28931,6 @@ torreta	393
 cubertería	392
 malaya	392
 mensualidad	392
-oc	392
 simplón	392
 chute	391
 craso	391
@@ -29005,7 +29020,6 @@ cotorra	383
 diseccionar	383
 infiltrar	383
 manilla	383
-ox	383
 plasta	383
 reanimar	383
 zopenco	383

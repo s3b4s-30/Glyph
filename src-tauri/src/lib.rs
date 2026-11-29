@@ -42,8 +42,15 @@ pub enum ErrorAplicacion {
 /// Inicia el proceso residente de Glyph con bandeja del sistema, motor en segundo plano
 /// y ventanas creadas exclusivamente bajo demanda.
 pub fn ejecutar() -> Result<(), ErrorAplicacion> {
+    #[cfg(target_os = "windows")]
+    let Some(guardia_instancia) =
+        crate::platform::windows::AdaptadorWindows::intentar_adquirir_instancia_unica()
+    else {
+        return Ok(());
+    };
+
     let aplicacion = tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             let directorio_datos = app.path().app_local_data_dir()?;
             let estado = EstadoAplicacion::inicializar_en_directorio(&directorio_datos)
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -53,6 +60,10 @@ pub fn ejecutar() -> Result<(), ErrorAplicacion> {
             app.manage(Arc::clone(&estado));
 
             configurar_bandeja_sistema(app.handle(), &estado)?;
+
+            #[cfg(target_os = "windows")]
+            iniciar_escucha_instancia_unica(app.handle().clone(), guardia_instancia);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -188,7 +199,7 @@ fn iniciar_hilo_motor_segundo_plano(
     estado: &Arc<EstadoAplicacion>,
 ) -> Option<Box<dyn InterceptorTeclado>> {
     let (tx_eventos, rx_eventos) = mpsc::channel::<EventoTeclado>();
-    let mut interceptor = crear_interceptor_plataforma();
+    let (mut interceptor, inyector) = crear_par_teclado_plataforma();
 
     if let Err(err) =
         interceptor.iniciar_escucha(tx_eventos, Arc::clone(&estado.bandera_tab_activa))
@@ -201,7 +212,6 @@ fn iniciar_hilo_motor_segundo_plano(
     let _ = thread::Builder::new()
         .name("glyph-procesador-escritura".to_string())
         .spawn(move || {
-            let inyector = crear_inyector_plataforma();
             let localizador = crear_localizador_plataforma();
             let mut procesador =
                 ProcesadorFlujoTeclado::nuevo(Arc::clone(&estado_hilo.bandera_tab_activa));
@@ -260,27 +270,51 @@ fn iniciar_hilo_motor_segundo_plano(
     Some(interceptor)
 }
 
-fn crear_interceptor_plataforma() -> Box<dyn InterceptorTeclado> {
-    #[cfg(target_os = "windows")]
-    {
-        Box::new(crate::platform::windows::AdaptadorWindows::nuevo())
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        Box::new(crate::platform::macos::AdaptadorMacos::nuevo())
-    }
+#[cfg(target_os = "windows")]
+fn iniciar_escucha_instancia_unica(
+    app: AppHandle,
+    guardia: crate::platform::windows::GuardiaInstanciaUnica,
+) {
+    let _ = thread::Builder::new()
+        .name("glyph-instancia-unica".to_string())
+        .spawn(move || {
+            while guardia.esperar_solicitud_mostrar_ajustes() {
+                let saliendo = app
+                    .try_state::<Arc<EstadoAplicacion>>()
+                    .is_some_and(|est| est.salida_autorizada.load(Ordering::Acquire));
+                if saliendo {
+                    break;
+                }
+                if let Some(est) = app.try_state::<Arc<EstadoAplicacion>>() {
+                    if let Ok(prefs) = est.obtener_preferencias() {
+                        let _ = ventanas::abrir_ventana_ajustes(&app, &prefs);
+                    }
+                }
+            }
+        });
 }
 
-fn crear_inyector_plataforma() -> Box<dyn InyectorTexto> {
+fn crear_par_teclado_plataforma() -> (Box<dyn InterceptorTeclado>, Box<dyn InyectorTexto>) {
     #[cfg(target_os = "windows")]
     {
-        Box::new(crate::platform::windows::AdaptadorWindows::nuevo())
+        let sincronizador = crate::platform::windows::SincronizadorInyeccion::nuevo();
+        let interceptor = Box::new(
+            crate::platform::windows::AdaptadorWindows::con_sincronizador(Arc::clone(
+                &sincronizador,
+            )),
+        );
+        let inyector = Box::new(
+            crate::platform::windows::AdaptadorWindows::con_sincronizador(sincronizador),
+        );
+        (interceptor, inyector)
     }
 
     #[cfg(target_os = "macos")]
     {
-        Box::new(crate::platform::macos::AdaptadorMacos::nuevo())
+        (
+            Box::new(crate::platform::macos::AdaptadorMacos::nuevo()),
+            Box::new(crate::platform::macos::AdaptadorMacos::nuevo()),
+        )
     }
 }
 
