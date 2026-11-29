@@ -90,16 +90,13 @@ pub fn notificar_cambio_preferencias(app: &AppHandle, preferencias: &Preferencia
     if let Some(ajustes) = app.get_webview_window(ETIQUETA_VENTANA_AJUSTES) {
         aplicar_material_sobre_webview(&ajustes, material);
     }
-    if let Some(popup) = app.get_webview_window(ETIQUETA_VENTANA_POPUP) {
-        aplicar_material_sobre_webview(&popup, material);
-    }
 
     let _ = app.emit(EVENTO_PREFERENCIAS, preferencias);
 }
 
 fn crear_popup_sin_foco(
     app: &AppHandle,
-    material: MaterialNativo,
+    _material: MaterialNativo,
 ) -> Result<WebviewWindow, String> {
     let popup = WebviewWindowBuilder::new(
         app,
@@ -122,7 +119,6 @@ fn crear_popup_sin_foco(
     if let Some(id_nativo) = obtener_identificador_nativo(&popup) {
         let adaptador = crear_adaptador_material();
         let _ = adaptador.configurar_popup_sin_foco(id_nativo);
-        let _ = adaptador.aplicar_material_nativo(id_nativo, material);
     }
 
     Ok(popup)
