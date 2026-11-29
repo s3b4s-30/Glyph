@@ -1,10 +1,10 @@
 :root {
-  --glyph-fondo: rgba(22, 24, 29, 0.86);
+  --glyph-fondo: rgba(22, 24, 29, 0.88);
   --glyph-texto: #f3f4f6;
   --glyph-texto-secundario: #9ca3af;
   --glyph-borde: rgba(255, 255, 255, 0.12);
   --glyph-acento: #60a5fa;
-  --glyph-opacidad: 0.92;
+  --glyph-opacidad: 0.94;
   --glyph-desenfoque: 14px;
   --glyph-redondeo: 10px;
   --glyph-fuente: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI",
@@ -26,7 +26,6 @@ body {
   color: var(--glyph-texto);
   font-family: var(--glyph-fuente);
   font-size: var(--glyph-tamano-fuente);
-  user-select: none;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -38,22 +37,224 @@ body {
   border-radius: var(--glyph-redondeo);
 }
 
+.glyph-contenedor-popup {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  user-select: none;
+  pointer-events: none;
+}
+
 .glyph-popup {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
+  padding: 5px 11px;
+  max-width: 232px;
+}
+
+.glyph-popup-texto {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .glyph-etiqueta-tab {
+  font-family: inherit;
   font-size: 11px;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 4px;
   border: 1px solid var(--glyph-borde);
-  color: var(--glyph-texto-secundario);
+  color: var(--glyph-acento);
 }
 
 .glyph-panel-ajustes {
   min-height: 100vh;
-  padding: 24px;
+  padding: 20px 24px;
+  border-radius: 0;
+  border: none;
+}
+
+.glyph-cabecera {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.glyph-titulo {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.glyph-subtitulo,
+.glyph-texto-ayuda {
+  margin: 4px 0 0;
+  color: var(--glyph-texto-secundario);
+  font-size: 12px;
+}
+
+.glyph-pestanas {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--glyph-borde);
+  padding-bottom: 10px;
+  margin-bottom: 16px;
+}
+
+.glyph-pestana,
+.glyph-boton {
+  background: transparent;
+  color: var(--glyph-texto);
+  border: 1px solid var(--glyph-borde);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.glyph-pestana-activa,
+.glyph-boton-activo {
+  border-color: var(--glyph-acento);
+  color: var(--glyph-acento);
+  font-weight: 600;
+}
+
+.glyph-boton-archivo {
+  display: inline-flex;
+  align-items: center;
+}
+
+.glyph-aviso {
+  padding: 8px 12px;
+  margin-bottom: 14px;
+  border-radius: 6px;
+  border: 1px solid var(--glyph-acento);
+  font-size: 12px;
+}
+
+.glyph-seccion {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.glyph-bloque {
+  padding: 14px;
+  border: 1px solid var(--glyph-borde);
+  border-radius: 8px;
+}
+
+.glyph-bloque h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.glyph-marco-vista-previa {
+  padding: 14px;
+  border-radius: 6px;
+  border: 1px dashed var(--glyph-borde);
+  display: flex;
+  justify-content: center;
+}
+
+.glyph-rejilla-temas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.glyph-tarjeta-tema {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--glyph-texto);
+  border: 1px solid var(--glyph-borde);
+  border-radius: 8px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.glyph-tarjeta-tema span {
+  font-size: 11px;
+  color: var(--glyph-texto-secundario);
+}
+
+.glyph-tarjeta-seleccionada {
+  border-color: var(--glyph-acento);
+}
+
+.glyph-rejilla-controles,
+.glyph-rejilla-dos-columnas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.glyph-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.glyph-campo-linea {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.glyph-campo select,
+.glyph-fila-inputs input[type="text"] {
+  background: rgba(127, 127, 127, 0.12);
+  color: var(--glyph-texto);
+  border: 1px solid var(--glyph-borde);
+  border-radius: 6px;
+  padding: 6px 9px;
+  font-family: inherit;
+  font-size: 12px;
+  flex: 1;
+}
+
+.glyph-fila-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.glyph-margen-superior {
+  margin-top: 10px;
+}
+
+.glyph-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.glyph-lista li {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--glyph-borde);
+  font-size: 12px;
+}
+
+.glyph-contador {
+  color: var(--glyph-texto-secundario);
+}
+
+.glyph-vacio {
+  color: var(--glyph-texto-secundario);
+  font-style: italic;
 }
