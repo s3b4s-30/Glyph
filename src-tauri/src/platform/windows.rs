@@ -10,7 +10,7 @@
 //!    `0x04` (no alterar el estado interno del teclado del kernel), evitando romper la
 //!    escritura de vocales acentuadas (`á`, `é`, `í`, `ó`, `ú`, `ü`) en las aplicaciones.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
@@ -175,6 +175,7 @@ struct ContextoHookLocal {
     emisor_eventos: Sender<EventoTeclado>,
     sugerencia_tab_activa: Arc<AtomicBool>,
     sincronizador_inyeccion: Arc<SincronizadorInyeccion>,
+    ultima_ventana_activa: Cell<isize>,
 }
 
 thread_local! {
@@ -622,6 +623,7 @@ fn ejecutar_bucle_hook_win32(
                 emisor_eventos,
                 sugerencia_tab_activa,
                 sincronizador_inyeccion,
+                ultima_ventana_activa: Cell::new(0),
             });
         });
 
@@ -678,6 +680,16 @@ unsafe extern "system" fn procedimiento_hook_teclado_ll(
                     return false;
                 };
 
+                let ventana_actual = unsafe { GetForegroundWindow() } as isize;
+                let previa = ctx.ultima_ventana_activa.get();
+                if ventana_actual != 0 && ventana_actual != previa {
+                    ctx.ultima_ventana_activa.set(ventana_actual);
+                    if previa != 0 {
+                        ctx.sugerencia_tab_activa.store(false, Ordering::Release);
+                        let _ = ctx.emisor_eventos.send(EventoTeclado::CambioContexto);
+                    }
+                }
+
                 let popup_activo = ctx.sugerencia_tab_activa.load(Ordering::Acquire);
                 let inyectando = ctx.sincronizador_inyeccion.en_curso.load(Ordering::Acquire);
 
@@ -710,7 +722,7 @@ unsafe extern "system" fn procedimiento_hook_teclado_ll(
                 if let Some(caracter) =
                     traducir_caracter_unicode_seguro(info_tecla.vkCode, info_tecla.scanCode)
                 {
-                    if caracter.is_alphabetic() || caracter == '-' {
+                    if es_caracter_parte_de_token(caracter) {
                         if inyectando {
                             ctx.sincronizador_inyeccion.retener_texto(caracter);
                         }
@@ -761,6 +773,16 @@ pub const fn es_tecla_modificadora_pura(vk_code: u32) -> bool {
             | VK_LWIN
             | VK_RWIN
     )
+}
+
+/// Determina si un carácter Unicode pertenece al cuerpo continuo de una palabra o identificador
+/// técnico (`snake_case`, dígitos `100ms`, correos `@`, rutas `/` o variables `$`), evitando
+/// partir el token en dos antes de que `MotorDecision::debe_excluir_token` lo evalúe.
+#[must_use]
+pub fn es_caracter_parte_de_token(caracter: char) -> bool {
+    caracter.is_alphabetic()
+        || caracter.is_ascii_digit()
+        || matches!(caracter, '-' | '_' | '@' | '/' | '\\' | '#' | '$')
 }
 
 /// Clasifica teclas de control, navegación, `Espacio`, `Tab` y `Ctrl+Z` de forma pura y determinista.
@@ -981,6 +1003,19 @@ mod pruebas {
         // Ctrl+Z se detecta limpiamente como DeshacerAtajo sin consumirlo
         let ctrl_z = clasificar_tecla_especial(CODIGO_VK_Z, true, false, false, false, false);
         assert_eq!(ctrl_z, Some((EventoTeclado::DeshacerAtajo, false)));
+    }
+
+    #[test]
+    fn conserva_unidos_caracteres_de_tokens_tecnicos_sin_partir_en_cambio_contexto() {
+        for c in ['a', 'ñ', 'é', '-', '_', '0', '9', '@', '/', '\\', '#', '$'] {
+            assert!(
+                es_caracter_parte_de_token(c),
+                "el carácter '{c}' debe permanecer en el token"
+            );
+        }
+        for separador in [' ', '.', ',', ';', '?', '!', '(', ')'] {
+            assert!(!es_caracter_parte_de_token(separador));
+        }
     }
 }
 

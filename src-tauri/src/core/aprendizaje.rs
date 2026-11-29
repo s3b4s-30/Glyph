@@ -152,6 +152,15 @@ impl MotorAutocorreccion {
         &self.indice
     }
 
+    /// Indica si el usuario acaba de revertir una corrección con `Backspace` y está escribiendo su opción manual.
+    #[must_use]
+    pub const fn esta_esperando_palabra_elegida(&self) -> bool {
+        matches!(
+            self.estado_post_correccion,
+            EstadoPostCorreccion::EsperandoPalabraElegida { .. }
+        )
+    }
+
     /// Procesa la palabra recién terminada al presionar `Espacio`.
     ///
     /// - Si veníamos de un borrado posterior a una corrección (`EsperandoPalabraElegida`),
@@ -209,7 +218,18 @@ impl MotorAutocorreccion {
             EstadoPostCorreccion::SinCorreccionPendiente => {}
         }
 
-        let decision = self.indice.evaluar_palabra_espacio(&self.decision, limpia);
+        let candidatas_bigrama = match self.ultima_palabra_confirmada.as_deref() {
+            Some(anterior) => self
+                .almacen
+                .obtener_candidatas_bigrama(anterior, LIMITE_CANDIDATAS_BIGRAMA)?,
+            None => Vec::new(),
+        };
+
+        let decision = self.indice.evaluar_palabra_espacio_contextual(
+            &self.decision,
+            limpia,
+            &candidatas_bigrama,
+        );
 
         match &decision {
             DecisionEspacio::Reemplazar {

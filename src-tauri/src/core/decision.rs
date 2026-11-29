@@ -158,6 +158,24 @@ impl MotorDecision {
         palabra_es_valida_en_diccionario: bool,
         candidatas: &[CandidataLexica],
     ) -> DecisionEspacio {
+        self.evaluar_espacio_contextual(
+            palabra_escrita,
+            palabra_es_valida_en_diccionario,
+            candidatas,
+            &[],
+        )
+    }
+
+    /// Evalúa `Espacio` integrando además el contexto de bigramas de la palabra previa
+    /// y corrigiendo dobles mayúsculas accidentales (`HOla` -> `Hola`).
+    #[must_use]
+    pub fn evaluar_espacio_contextual(
+        &self,
+        palabra_escrita: &str,
+        palabra_es_valida_en_diccionario: bool,
+        candidatas: &[CandidataLexica],
+        candidatas_bigrama: &[CandidataLexica],
+    ) -> DecisionEspacio {
         if debe_excluir_token(palabra_escrita, self.configuracion.longitud_minima_palabra) {
             return DecisionEspacio::NoModificar {
                 motivo: MotivoNoModificar::TokenExcluido,
@@ -186,6 +204,17 @@ impl MotorDecision {
         }
 
         if palabra_es_valida_en_diccionario {
+            if es_doble_mayuscula_accidental(palabra_escrita) {
+                let normalizada = aplicar_patron_mayusculas(palabra_escrita, palabra_escrita);
+                if normalizada != palabra_escrita {
+                    return DecisionEspacio::Reemplazar {
+                        original: palabra_escrita.to_string(),
+                        correccion: normalizada,
+                        costo_edicion: 0.10,
+                        confianza: 0.98,
+                    };
+                }
+            }
             return DecisionEspacio::NoModificar {
                 motivo: MotivoNoModificar::PalabraYaValida,
             };
@@ -198,6 +227,7 @@ impl MotorDecision {
         );
         let proteger_inicial_propia = es_titulo_corto_vulnerable(palabra_escrita, longitud_escrita);
         let inicial_escrita_norm = normalizar_para_prefijo(palabra_escrita).chars().next();
+        let total_bigrama: u64 = candidatas_bigrama.iter().map(|b| b.frecuencia).sum();
 
         let mut evaluadas: Vec<(&CandidataLexica, f64, f64)> = candidatas
             .iter()
@@ -212,11 +242,22 @@ impl MotorDecision {
                 if costo <= 0.0 || costo > costo_tope {
                     return None;
                 }
-                let confianza = calcular_confianza_espacio(
+                let bono_ctx = if total_bigrama > 0 {
+                    candidatas_bigrama
+                        .iter()
+                        .find(|b| misma_palabra_sin_mayusculas(&b.palabra, &candidata.palabra))
+                        .map_or(0.0, |b| {
+                            ((b.frecuencia as f64) / (total_bigrama as f64) * 0.08).clamp(0.0, 0.08)
+                        })
+                } else {
+                    0.0
+                };
+                let confianza = (calcular_confianza_espacio(
                     costo,
                     costo_tope,
                     candidata.frecuencia,
-                );
+                ) + bono_ctx)
+                    .clamp(0.0, 1.0);
                 Some((candidata, costo, confianza))
             })
             .collect();
@@ -235,11 +276,24 @@ impl MotorDecision {
             };
         }
 
-        // Verificación estricta de ambigüedad frente a una segunda palabra distinta válida.
+        let mejor_base_norm = normalizar_para_prefijo(&mejor.palabra);
+
+        // Verificación estricta de ambigüedad frente a una segunda palabra distinta válida,
+        // sin dejar que una variante más costosa de la misma base diacrítica (ej. `necesitó` frente a `necesito` para `neceisto`) bloquee la corrección.
         if let Some((segunda, _, segunda_confianza)) = evaluadas
             .iter()
             .skip(1)
-            .find(|(cand, _, _)| !misma_palabra_sin_mayusculas(&cand.palabra, &mejor.palabra))
+            .find(|(cand, cand_costo, _)| {
+                if misma_palabra_sin_mayusculas(&cand.palabra, &mejor.palabra) {
+                    return false;
+                }
+                if normalizar_para_prefijo(&cand.palabra) == mejor_base_norm
+                    && (*cand_costo - mejor_costo) >= 0.15
+                {
+                    return false;
+                }
+                true
+            })
             .copied()
         {
             let margen = mejor_confianza - segunda_confianza;
@@ -309,11 +363,18 @@ impl MotorDecision {
                     return None;
                 }
 
+                let ahorro = cand_len.saturating_sub(longitud_caracteres);
+                if longitud_caracteres <= 3 && !candidata.es_reemplazo_aprendido && ahorro < 2 {
+                    return None;
+                }
+
                 let cobertura = (longitud_caracteres as f64) / (cand_len as f64);
-                let bono_tramo_final = if longitud_caracteres >= 5 && cobertura >= 0.65 {
-                    0.18
+                let bono_ahorro = if ahorro == 0 {
+                    0.08
+                } else if ahorro == 1 && longitud_caracteres >= 5 {
+                    0.06
                 } else {
-                    0.0
+                    ((ahorro.min(6) as f64) / 6.0) * 0.12
                 };
                 let bono_aprendido = if candidata.es_reemplazo_aprendido {
                     0.20
@@ -331,9 +392,9 @@ impl MotorDecision {
                     0.0
                 };
 
-                let confianza = (cobertura * 0.55
-                    + bono_frecuencia(candidata.frecuencia, 0.35)
-                    + bono_tramo_final
+                let confianza = (cobertura * 0.20
+                    + bono_ahorro
+                    + bono_frecuencia(candidata.frecuencia, 0.62)
                     + bono_aprendido
                     + bono_contexto)
                     .clamp(0.0, 1.0);
@@ -381,7 +442,8 @@ impl MotorDecision {
     }
 }
 
-/// Descarta tokens técnicos, numéricos, URLs, correos o identificadores `camelCase` / `snake_case`.
+/// Descarta tokens técnicos, numéricos, URLs, correos, siglas pluralizadas (`IDs`, `URLs`)
+/// o identificadores `camelCase` / `snake_case`.
 #[must_use]
 pub fn debe_excluir_token(token: &str, longitud_minima: usize) -> bool {
     let caracteres: Vec<char> = token.chars().collect();
@@ -394,6 +456,8 @@ pub fn debe_excluir_token(token: &str, longitud_minima: usize) -> bool {
     }
 
     let mut tiene_minuscula = false;
+    let mut cantidad_minusculas = 0_usize;
+    let mut mayusculas_iniciales = 0_usize;
     let mut mayuscula_despues_de_minuscula = false;
 
     for (indice, &c) in caracteres.iter().enumerate() {
@@ -405,12 +469,27 @@ pub fn debe_excluir_token(token: &str, longitud_minima: usize) -> bool {
         }
         if c.is_lowercase() {
             tiene_minuscula = true;
-        } else if c.is_uppercase() && indice > 0 && tiene_minuscula {
-            mayuscula_despues_de_minuscula = true;
+            cantidad_minusculas += 1;
+        } else if c.is_uppercase() {
+            if !tiene_minuscula {
+                mayusculas_iniciales += 1;
+            } else if indice > 0 {
+                mayuscula_despues_de_minuscula = true;
+            }
         }
     }
 
-    mayuscula_despues_de_minuscula
+    if mayuscula_despues_de_minuscula {
+        return true;
+    }
+
+    // Protege siglas pluralizadas ("IDs", "IPs", "URLs", "PDFs", "APIs") permitiendo
+    // corregir el desliz de Shift sostenido en palabras reales ("HOla", "CAncion", "TRabajo").
+    if tiene_minuscula && (mayusculas_iniciales >= 3 || (mayusculas_iniciales == 2 && cantidad_minusculas < 2)) {
+        return true;
+    }
+
+    false
 }
 
 /// Transfiere el estilo de capitalización del usuario (`todo minúsculas`, `Inicial` o `TODO MAYÚSCULAS`)
@@ -490,6 +569,20 @@ fn es_titulo_corto_vulnerable(palabra: &str, longitud_caracteres: usize) -> bool
         return false;
     };
     primera.is_uppercase() && iter.all(|c| !c.is_uppercase())
+}
+
+/// Detecta el desliz mecánico de mantener presionado `Shift` durante las dos primeras letras
+/// de una palabra de 4+ letras seguida únicamente de minúsculas (ej. `"HOla"`, `"ESpañol"`, `"TRabajo"`),
+/// sin tocar siglas pluralizadas como `"IDs"` o `"APIs"`.
+fn es_doble_mayuscula_accidental(palabra: &str) -> bool {
+    let caracteres: Vec<char> = palabra.chars().collect();
+    if caracteres.len() < 4 || caracteres.iter().any(|c| !c.is_alphabetic()) {
+        return false;
+    }
+    caracteres[0].is_uppercase()
+        && caracteres[1].is_uppercase()
+        && caracteres[2..].len() >= 2
+        && caracteres[2..].iter().all(|c| c.is_lowercase())
 }
 
 #[cfg(test)]

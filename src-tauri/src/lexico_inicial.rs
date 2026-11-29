@@ -1,4 +1,4 @@
-//! Léxico español embebido (~15,200 formas conjugadas y sustantivos frecuentes)
+//! Léxico español embebido (~31,500 formas conjugadas, sustantivos y voces cotidianas)
 //! para operación 100 % offline inmediata desde el primer arranque.
 
 const DICCIONARIO_ESPANOL_TSV: &str = include_str!("datos/diccionario_es.txt");

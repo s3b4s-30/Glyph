@@ -12,10 +12,10 @@ Glyph interviene únicamente cuando aporta certeza y nunca roba el foco de la ap
 
 | Acción / Atajo | Comportamiento exacto |
 | :--- | :--- |
-| **`Espacio`** | **Autocorrección directa de alta confianza:** solo reemplaza la palabra cuando existe una **única candidata clara** por cercanía física en QWERTY, transposición o tilde faltante (`cancion` → `canción`, `hpla` → `hola`). Si la palabra ya es válida, es código técnico (`camelCase`, `snake_case`, URLs) o hay **ambigüedad** entre dos palabras válidas (`caxa` entre `casa` y `caza`), **no modifica el texto**. |
-| **`Tab`** | **Mini-popup de una sola sugerencia:** muestra una ventana flotante sin foco (`focusable: false`) con **exclusivamente la mejor sugerencia** (completado de la palabra actual o predicción de la siguiente palabra tras un espacio). Presionar `Tab` la inserta; si no hay sugerencia visible, `Tab` mantiene su comportamiento normal en cualquier editor, navegador o terminal. |
+| **`Espacio` y puntuación (`,`, `.`, `?`, `!`, `;`, `:`)** | **Autocorrección directa de alta confianza:** solo reemplaza la palabra cuando existe una **única candidata clara** por cercanía física en QWERTY, transposición, tilde faltante o doble mayúscula accidental (`cancion` → `canción`, `hpla` → `hola`, `HOla` → `Hola`). Si la palabra ya es válida, es jerga cotidiana, código técnico (`camelCase`, `snake_case`, unidades `100ms`, extensiones `.rs`, URLs) o hay **ambigüedad** entre opciones válidas (`caxa` entre `casa` y `caza`, `buevos` entre `huevos`/`nuevos`), **no modifica el texto**. |
+| **`Tab`** | **Mini-popup de una sola sugerencia:** muestra una ventana flotante sin foco (`focusable: false`) anclada al cursor de texto (*caret*) con **exclusivamente la mejor sugerencia** (completado de la palabra en curso o predicción por bigramas tras un espacio, permaneciendo silencioso en preposiciones y artículos cortos). Presionar `Tab` la inserta; si no hay sugerencia visible, `Tab` mantiene su comportamiento normal en cualquier editor, navegador o terminal. |
 | **`Esc` o seguir escribiendo** | Oculta y descarta de inmediato la sugerencia activa sin interrumpir la escritura. |
-| **`Backspace` / `Delete` o `Ctrl+Z` / `Cmd+Z`** | **Aprendizaje adaptativo al deshacer:** si Glyph corrige una palabra y deshaces o borras justo después para escribir otra opción, inhibe esa corrección automática y registra el par **`(palabra_escrita → palabra_elegida_final)`** (o incorpora tu término original al diccionario personal) para acertar la próxima vez. |
+| **`Backspace` / `Delete` o `Ctrl+Z` / `Cmd+Z`** | **Aprendizaje adaptativo al deshacer (total o parcial):** si Glyph corrige una palabra y deshaces o borras letras justo después para escribir otra opción, inhibe esa corrección automática y registra el par **`(palabra_escrita → palabra_elegida_final)`** (o incorpora tu término original al diccionario personal) sin contaminar los bigramas previos. |
 
 ---
 
@@ -45,8 +45,8 @@ Glyph/
         └── lib.rs / ventanas.rs # Capa 3 (Orquestación Tauri): Bandeja del sistema y ciclo de vida
 ```
 
-### Consumo mínimo y ventanas bajo demanda
-- El motor en Rust reside en la **bandeja del sistema (*system tray*)** sin abrir procesos WebView al arrancar (`"windows": []`).
+### Consumo mínimo, instancia única y ventanas bajo demanda
+- El motor en Rust reside en la **bandeja del sistema (*system tray*)** sin abrir procesos WebView al arrancar (`"windows": []`), con **guardia nativa de instancia única** para impedir procesos duplicados (un segundo arranque enfoca o abre directamente los ajustes de la instancia activa).
 - La ventana de **Configuración, Diccionario y Temas** se instancia bajo demanda al abrirla desde la bandeja y **se destruye por completo al cerrarla**, liberando de inmediato la memoria del WebView mientras el motor continúa activo en segundo plano.
 
 ---

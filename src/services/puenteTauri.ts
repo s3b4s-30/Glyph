@@ -39,7 +39,7 @@ export async function obtenerResumenPanel(): Promise<ResumenPanelDatos> {
   if (!estaEnEntornoTauri()) {
     return {
       preferencias: preferenciasRespaldo,
-      totalLexicoActivo: 156,
+      totalLexicoActivo: 32556,
       diccionarioPersonal: [],
       reemplazosAprendidos: [],
       rechazos: [],

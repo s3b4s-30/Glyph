@@ -268,6 +268,16 @@ impl IndiceSymSpell {
         self.indice_exacto_minusculas.contains_key(&minusculas)
     }
 
+    /// Devuelve la frecuencia registrada de la forma exacta (o `0` si no existe).
+    #[must_use]
+    pub fn frecuencia_palabra_exacta(&self, palabra: &str) -> u64 {
+        let minusculas: String = palabra.trim().chars().flat_map(char::to_lowercase).collect();
+        self.indice_exacto_minusculas
+            .get(&minusculas)
+            .and_then(|&id| self.entradas.get(id as usize))
+            .map_or(0, |e| e.frecuencia)
+    }
+
     /// Recupera las candidatas más cercanas para corrección ortográfica usando
     /// borrados simétricos y prefiltrado geométrico QWERTY.
     #[must_use]
@@ -375,7 +385,7 @@ impl IndiceSymSpell {
         }
 
         let limpio_minusculas: String = limpio.chars().flat_map(char::to_lowercase).collect();
-        let mut candidatas: Vec<CandidataLexica> = Vec::new();
+        let mut referencias: Vec<&EntradaDiccionario> = Vec::new();
 
         for (clave, ids) in self
             .terminos_por_clave_normalizada
@@ -397,20 +407,40 @@ impl IndiceSymSpell {
                 {
                     continue;
                 }
-                candidatas.push(CandidataLexica::nueva(
-                    entrada.palabra.clone(),
-                    entrada.frecuencia,
-                ));
+                referencias.push(entrada);
             }
         }
 
-        candidatas.sort_by(|a, b| {
+        referencias.sort_by(|a, b| {
             b.frecuencia
                 .cmp(&a.frecuencia)
-                .then_with(|| a.palabra.len().cmp(&b.palabra.len()))
+                .then_with(|| a.longitud_caracteres.cmp(&b.longitud_caracteres))
         });
 
-        candidatas.truncate(self.configuracion.maximo_candidatas_prefijo);
+        let mut candidatas: Vec<CandidataLexica> = Vec::with_capacity(
+            referencias
+                .len()
+                .min(self.configuracion.maximo_candidatas_prefijo)
+                + 1,
+        );
+
+        if let Some(personal) = self.reemplazos_aprendidos.get(&limpio_minusculas) {
+            candidatas.push(CandidataLexica::aprendida(
+                personal.palabra_preferida.clone(),
+                personal.frecuencia,
+            ));
+        }
+
+        for entrada in referencias
+            .into_iter()
+            .take(self.configuracion.maximo_candidatas_prefijo)
+        {
+            candidatas.push(CandidataLexica::nueva(
+                entrada.palabra.clone(),
+                entrada.frecuencia,
+            ));
+        }
+
         candidatas
     }
 
@@ -422,9 +452,20 @@ impl IndiceSymSpell {
         motor: &MotorDecision,
         palabra_escrita: &str,
     ) -> DecisionEspacio {
+        self.evaluar_palabra_espacio_contextual(motor, palabra_escrita, &[])
+    }
+
+    /// Evalúa una pulsación de `Espacio` ponderando también los bigramas previos del usuario.
+    #[must_use]
+    pub fn evaluar_palabra_espacio_contextual(
+        &self,
+        motor: &MotorDecision,
+        palabra_escrita: &str,
+        candidatas_bigrama: &[CandidataLexica],
+    ) -> DecisionEspacio {
         let es_valida = self.contiene_palabra_exacta(palabra_escrita);
         let candidatas = self.buscar_candidatas(palabra_escrita);
-        motor.evaluar_espacio(palabra_escrita, es_valida, &candidatas)
+        motor.evaluar_espacio_contextual(palabra_escrita, es_valida, &candidatas, candidatas_bigrama)
     }
 
     /// Punto de integración directa para obtener la sugerencia única de completado
@@ -447,6 +488,18 @@ impl IndiceSymSpell {
         prefijo_actual: &str,
         candidatas_bigrama: &[CandidataLexica],
     ) -> Option<SugerenciaTab> {
+        let limpio = prefijo_actual.trim();
+        let longitud = limpio.chars().count();
+        let limpio_min: String = limpio.chars().flat_map(char::to_lowercase).collect();
+
+        // Evita parpadeo invasivo de Tab en preposiciones/artículos cortos ya completos ("de", "la", "el", "con", "por")
+        if longitud <= 3
+            && !self.reemplazos_aprendidos.contains_key(&limpio_min)
+            && self.frecuencia_palabra_exacta(limpio) >= 8_000
+        {
+            return None;
+        }
+
         let candidatas = self.buscar_por_prefijo(prefijo_actual);
         if let Some(exacta_prefijo) =
             motor.evaluar_completado_tab_contextual(prefijo_actual, &candidatas, candidatas_bigrama)
@@ -454,8 +507,6 @@ impl IndiceSymSpell {
             return Some(exacta_prefijo);
         }
 
-        let limpio = prefijo_actual.trim();
-        let longitud = limpio.chars().count();
         if longitud < 4 || self.contiene_palabra_exacta(limpio) {
             return None;
         }
@@ -1010,5 +1061,137 @@ mod pruebas_casos_reales_espanol {
                 "falso positivo detectado sobre palabra válida '{palabra_sana}'"
             );
         }
+    }
+
+    #[test]
+    fn supera_bateria_escritura_humana_rapida_coloquial_y_diacriticos() {
+        let mut indice =
+            IndiceSymSpell::nuevo(ConfiguracionSymSpell::default()).expect("configuración válida");
+        indice.insertar_lote(iterar_lexico_espanol_inicial());
+        let motor = MotorDecision::default();
+
+        // 1. Tildes omitidas, condicionales, transposiciones, letras omitidas/duplicadas y Shift sostenido (HOla)
+        let correcciones_esperadas = [
+            ("cancion", "canción"),
+            ("espanol", "español"),
+            ("tambien", "también"),
+            ("dificil", "difícil"),
+            ("rapido", "rápido"),
+            ("logica", "lógica"),
+            ("numero", "número"),
+            ("codigo", "código"),
+            ("pagina", "página"),
+            ("ultimo", "último"),
+            ("unico", "único"),
+            ("util", "útil"),
+            ("arbol", "árbol"),
+            ("telefono", "teléfono"),
+            ("camara", "cámara"),
+            ("musica", "música"),
+            ("analisis", "análisis"),
+            ("metodo", "método"),
+            ("exito", "éxito"),
+            ("epoca", "época"),
+            ("habia", "había"),
+            ("habian", "habían"),
+            ("tenia", "tenía"),
+            ("podia", "podía"),
+            ("podrian", "podrían"),
+            ("estaria", "estaría"),
+            ("deberia", "debería"),
+            ("tendria", "tendría"),
+            ("haria", "haría"),
+            ("queria", "quería"),
+            ("ademas", "además"),
+            ("despues", "después"),
+            ("algun", "algún"),
+            ("ningun", "ningún"),
+            ("segun", "según"),
+            ("quizas", "quizás"),
+            ("jamas", "jamás"),
+            ("aqui", "aquí"),
+            ("ahi", "ahí"),
+            ("alli", "allí"),
+            ("asi", "así"),
+            ("corazon", "corazón"),
+            ("razon", "razón"),
+            ("ahroa", "ahora"),
+            ("qeu", "que"),
+            ("peude", "puede"),
+            ("escrbir", "escribir"),
+            ("palbra", "palabra"),
+            ("probelma", "problema"),
+            ("trbajo", "trabajo"),
+            ("cualqueir", "cualquier"),
+            ("siemrpe", "siempre"),
+            ("nucna", "nunca"),
+            ("entocnes", "entonces"),
+            ("auqnue", "aunque"),
+            ("porqeu", "porque"),
+            ("neceisto", "necesito"),
+            ("verdadd", "verdad"),
+            ("holaa", "hola"),
+            ("HOla", "Hola"),
+            ("CAncion", "Canción"),
+            ("ESpañol", "Español"),
+            ("TRabajo", "Trabajo"),
+        ];
+
+        for (escrita, esperada) in correcciones_esperadas {
+            match indice.evaluar_palabra_espacio(&motor, escrita) {
+                DecisionEspacio::Reemplazar { correccion, .. } => {
+                    assert_eq!(
+                        correccion, esperada,
+                        "para '{escrita}' se esperaba '{esperada}', pero dio '{correccion}'"
+                    );
+                }
+                otra => panic!("se esperaba '{esperada}' para '{escrita}', pero dio: {otra:?}"),
+            }
+        }
+
+        // 2. Ambigüedades simétricas ("buevos" entre huevos/nuevos/buenos, "caxa" entre casa/caza) NO se tocan
+        for ambigua in ["buevos", "caxa"] {
+            assert_eq!(
+                indice.evaluar_palabra_espacio(&motor, ambigua),
+                DecisionEspacio::NoModificar {
+                    motivo: crate::core::decision::MotivoNoModificar::AmbiguedadDetectada
+                },
+                "'{ambigua}' es genuinamente ambigua y no debe adivinarse a ciegas"
+            );
+        }
+
+        // 3. Diacríticos válidos sin tilde, español coloquial y siglas/código NUNCA deben sobrecorregirse
+        for palabra_respetada in [
+            "mas", "solo", "aun", "si", "tu", "el", "mi", "te", "se", "de", "como", "cuando",
+            "donde", "esta", "este", "porfa", "finde", "peli", "compa", "profe", "info", "repo",
+            "ok", "vale", "bici", "moto", "foto", "IDs", "IPs", "URLs", "PDFs", "APIs",
+            "useEffect", "mi_variable", "100ms", "v2",
+        ] {
+            assert!(
+                matches!(
+                    indice.evaluar_palabra_espacio(&motor, palabra_respetada),
+                    DecisionEspacio::NoModificar { .. }
+                ),
+                "no debía modificarse '{palabra_respetada}'"
+            );
+        }
+
+        // 4. Tab silencioso en artículos/preposiciones cortas y preciso en palabras medianas/largas
+        for corta_completa in ["de", "la", "el", "en", "un", "con", "por"] {
+            assert!(
+                indice.sugerir_completado_tab(&motor, corta_completa).is_none(),
+                "Tab no debe estorbar en la palabra corta completa '{corta_completa}'"
+            );
+        }
+
+        let sug_config = indice
+            .sugerir_completado_tab(&motor, "config")
+            .expect("debe sugerir para 'config'");
+        assert_eq!(sug_config.texto, "configuración");
+
+        let sug_impl = indice
+            .sugerir_completado_tab(&motor, "implementaci")
+            .expect("debe sugerir cierre para 'implementaci'");
+        assert_eq!(sug_impl.texto, "implementación");
     }
 }

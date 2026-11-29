@@ -45,7 +45,7 @@ pub struct ProcesadorFlujoTeclado {
     bufer_actual: String,
     sugerencia_visible: Option<SugerenciaTab>,
     bandera_tab_activa: Arc<AtomicBool>,
-    caracteres_restantes_correccion: usize,
+    rastro_correccion: Option<String>,
     tras_punto_pegado: bool,
     excluir_token_pegado: bool,
 }
@@ -58,7 +58,7 @@ impl ProcesadorFlujoTeclado {
             bufer_actual: String::with_capacity(24),
             sugerencia_visible: None,
             bandera_tab_activa,
-            caracteres_restantes_correccion: 0,
+            rastro_correccion: None,
             tras_punto_pegado: false,
             excluir_token_pegado: false,
         }
@@ -83,7 +83,7 @@ impl ProcesadorFlujoTeclado {
     ) -> Result<ActualizacionPopup, ErrorFlujoTeclado> {
         match evento {
             EventoTeclado::Caracter(c) => {
-                self.caracteres_restantes_correccion = 0;
+                self.rastro_correccion = None;
                 if self.bufer_actual.is_empty() && self.tras_punto_pegado {
                     self.excluir_token_pegado = true;
                 }
@@ -92,7 +92,7 @@ impl ProcesadorFlujoTeclado {
                 if self.bufer_actual.chars().count() < LONGITUD_MAXIMA_BUFER_PALABRA {
                     self.bufer_actual.push(c);
                 }
-                if self.excluir_token_pegado {
+                if self.excluir_token_pegado || motor.esta_esperando_palabra_elegida() {
                     return Ok(self.actualizar_sugerencia(None));
                 }
                 let nueva = motor.sugerir_tab(&self.bufer_actual)?;
@@ -103,21 +103,21 @@ impl ProcesadorFlujoTeclado {
                 self.tras_punto_pegado = false;
                 if self.excluir_token_pegado {
                     self.excluir_token_pegado = false;
-                    self.caracteres_restantes_correccion = 0;
+                    self.rastro_correccion = None;
                     self.bufer_actual.clear();
                     motor.reiniciar_contexto()?;
                     return Ok(self.actualizar_sugerencia(None));
                 }
 
                 if self.bufer_actual.is_empty() {
-                    if self.caracteres_restantes_correccion > 0 {
-                        self.caracteres_restantes_correccion += 1;
+                    if let Some(rastro) = &mut self.rastro_correccion {
+                        rastro.push(' ');
                     }
                     let prediccion = motor.sugerir_tab("")?;
                     return Ok(self.actualizar_sugerencia(prediccion));
                 }
 
-                self.caracteres_restantes_correccion = 0;
+                self.rastro_correccion = None;
                 let palabra = std::mem::take(&mut self.bufer_actual);
                 let resultado = motor.procesar_espacio(&palabra)?;
 
@@ -138,7 +138,7 @@ impl ProcesadorFlujoTeclado {
                     let total_a_borrar = letras_origen_restantes + 1;
                     let texto_a_insertar = format!("{sufijo_correccion} ");
                     inyector.reemplazar_palabra(total_a_borrar, &texto_a_insertar)?;
-                    self.caracteres_restantes_correccion = correccion.chars().count() + 1;
+                    self.rastro_correccion = Some(format!("{correccion} "));
                 }
 
                 let prediccion_siguiente = motor.sugerir_tab("")?;
@@ -149,7 +149,7 @@ impl ProcesadorFlujoTeclado {
                 if self.excluir_token_pegado {
                     self.bufer_actual.clear();
                     self.excluir_token_pegado = false;
-                    self.caracteres_restantes_correccion = 0;
+                    self.rastro_correccion = None;
                     self.tras_punto_pegado = matches!(signo, '.' | ':');
                     motor.reiniciar_contexto()?;
                     return Ok(self.actualizar_sugerencia(None));
@@ -174,12 +174,12 @@ impl ProcesadorFlujoTeclado {
                         let total_a_borrar = letras_origen_restantes + 1;
                         let texto_a_insertar = format!("{sufijo_correccion}{signo}");
                         inyector.reemplazar_palabra(total_a_borrar, &texto_a_insertar)?;
-                        self.caracteres_restantes_correccion = correccion.chars().count() + 1;
+                        self.rastro_correccion = Some(format!("{correccion}{signo}"));
                     } else {
-                        self.caracteres_restantes_correccion = 0;
+                        self.rastro_correccion = None;
                     }
                 } else {
-                    self.caracteres_restantes_correccion = 0;
+                    self.rastro_correccion = None;
                 }
 
                 self.tras_punto_pegado = matches!(signo, '.' | ':');
@@ -195,7 +195,7 @@ impl ProcesadorFlujoTeclado {
                         self.excluir_token_pegado = false;
                         return Ok(self.actualizar_sugerencia(None));
                     }
-                    if self.excluir_token_pegado {
+                    if self.excluir_token_pegado || motor.esta_esperando_palabra_elegida() {
                         return Ok(self.actualizar_sugerencia(None));
                     }
                     let sugerencia = motor.sugerir_tab(&self.bufer_actual)?;
@@ -203,10 +203,18 @@ impl ProcesadorFlujoTeclado {
                 }
 
                 self.excluir_token_pegado = false;
-                if self.caracteres_restantes_correccion > 0 {
+                if let Some(mut rastro) = self.rastro_correccion.take() {
                     let _ = motor.notificar_borrado_post_correccion()?;
-                    self.caracteres_restantes_correccion =
-                        self.caracteres_restantes_correccion.saturating_sub(1);
+                    rastro.pop();
+                    if rastro
+                        .chars()
+                        .last()
+                        .is_some_and(|u| !u.is_alphabetic() && u != '-')
+                    {
+                        self.rastro_correccion = Some(rastro);
+                    } else if !rastro.is_empty() {
+                        self.bufer_actual = rastro;
+                    }
                 }
 
                 Ok(self.actualizar_sugerencia(None))
@@ -215,9 +223,8 @@ impl ProcesadorFlujoTeclado {
             EventoTeclado::Suprimir => {
                 self.tras_punto_pegado = false;
                 self.excluir_token_pegado = false;
-                if self.caracteres_restantes_correccion > 0 {
+                if self.rastro_correccion.take().is_some() {
                     let _ = motor.notificar_borrado_post_correccion()?;
-                    self.caracteres_restantes_correccion = 0;
                 }
                 self.bufer_actual.clear();
                 Ok(self.actualizar_sugerencia(None))
@@ -226,7 +233,7 @@ impl ProcesadorFlujoTeclado {
             EventoTeclado::DeshacerAtajo => {
                 self.tras_punto_pegado = false;
                 self.excluir_token_pegado = false;
-                self.caracteres_restantes_correccion = 0;
+                self.rastro_correccion = None;
                 self.bufer_actual.clear();
                 let _ = motor.notificar_deshacer_atajo()?;
                 Ok(self.actualizar_sugerencia(None))
@@ -235,7 +242,7 @@ impl ProcesadorFlujoTeclado {
             EventoTeclado::AceptarSugerenciaTab => {
                 self.tras_punto_pegado = false;
                 self.excluir_token_pegado = false;
-                self.caracteres_restantes_correccion = 0;
+                self.rastro_correccion = None;
                 let Some(sugerencia) = self.sugerencia_visible.take() else {
                     self.bandera_tab_activa.store(false, Ordering::Release);
                     return Ok(ActualizacionPopup::Ocultar);
@@ -276,7 +283,7 @@ impl ProcesadorFlujoTeclado {
             EventoTeclado::CambioContexto => {
                 self.tras_punto_pegado = false;
                 self.excluir_token_pegado = false;
-                self.caracteres_restantes_correccion = 0;
+                self.rastro_correccion = None;
                 self.bufer_actual.clear();
                 motor.reiniciar_contexto()?;
                 Ok(self.actualizar_sugerencia(None))
@@ -544,6 +551,125 @@ mod pruebas {
         assert_eq!(
             inyector.historial(),
             vec![(5, "ícil,".to_string()), (5, "ácil.".to_string())]
+        );
+    }
+
+    #[test]
+    fn flujo_aprende_con_borrado_parcial_humano_y_protege_identificadores_tecnicos() {
+        let almacen = AlmacenSqlite::abrir_en_memoria().expect("SQLite en memoria");
+        let mut motor = MotorAutocorreccion::nuevo(
+            almacen,
+            ConfiguracionSymSpell::default(),
+            ConfiguracionDecision::default(),
+            [
+                ("voy", 40_000),
+                ("habla", 22_000),
+                ("arroz", 25_000),
+                ("más", 80_000),
+                ("funciona", 35_000),
+                ("fácil", 30_000),
+            ],
+        )
+        .expect("motor");
+
+        let bandera = Arc::new(AtomicBool::new(false));
+        let mut procesador = ProcesadorFlujoTeclado::nuevo(Arc::clone(&bandera));
+        let inyector = InyectorGrabador::default();
+
+        // 1. Escribir "voy habia ": "voy" confirmado + "habia " se corrige a "habla "
+        for c in "voy".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("voy");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("espacio voy");
+
+        for c in "habia".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("habia");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("espacio habia");
+
+        // 2. Borrado PARCIAL humano: el usuario solo pulsa Backspace 3 veces (borra ' ', 'a', 'l'),
+        // dejando "hab" en pantalla, y teclea "ia " para restaurar su palabra "habia"
+        for _ in 0..3 {
+            procesador
+                .procesar_evento(EventoTeclado::Retroceso, &mut motor, &inyector)
+                .expect("retroceso parcial");
+        }
+        assert_eq!(procesador.bufer_actual(), "hab");
+
+        for c in ['i', 'a'] {
+            let popup = procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("reescribir ia");
+            assert_eq!(popup, ActualizacionPopup::SinCambios);
+        }
+        procesador
+            .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+            .expect("confirmar habia completa");
+
+        // Verificar que aprendió "habia" completa (y NO el fragmento corrupto "ia") ni contaminó bigramas con "habla"
+        let bigrama_voy = motor
+            .almacen()
+            .obtener_candidatas_bigrama("voy", 5)
+            .expect("bigramas");
+        assert_eq!(bigrama_voy.len(), 1);
+        assert_eq!(bigrama_voy[0].palabra, "habia");
+
+        // 3. Escribir código / unidades ("mi_aroz ", "100ms ", "dev@aroz.io ") -> 0 reemplazos invasivos
+        for token_tecnico in ["mi_aroz", "100ms", "dev@aroz"] {
+            for c in token_tecnico.chars() {
+                procesador
+                    .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                    .expect("token técnico");
+            }
+            procesador
+                .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
+                .expect("espacio técnico");
+        }
+
+        // 4. Signos de interrogación y exclamación ("¿funbciona?" y "¡facil!") + descarte con Esc
+        procesador
+            .procesar_evento(EventoTeclado::DelimitadorPuntuacion('¿'), &mut motor, &inyector)
+            .expect("apertura ¿");
+        for c in "funbciona".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("funbciona");
+        }
+        procesador
+            .procesar_evento(EventoTeclado::DelimitadorPuntuacion('?'), &mut motor, &inyector)
+            .expect("cierre ?");
+
+        procesador
+            .procesar_evento(EventoTeclado::DelimitadorPuntuacion('¡'), &mut motor, &inyector)
+            .expect("apertura ¡");
+        for c in "facil".chars() {
+            procesador
+                .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
+                .expect("facil");
+        }
+        let _ = procesador
+            .procesar_evento(EventoTeclado::CancelarPopupEsc, &mut motor, &inyector)
+            .expect("Esc oculta popup sin borrar palabra");
+        assert!(!bandera.load(Ordering::Acquire));
+        procesador
+            .procesar_evento(EventoTeclado::DelimitadorPuntuacion('!'), &mut motor, &inyector)
+            .expect("cierre !");
+
+        assert_eq!(
+            inyector.historial(),
+            vec![
+                (3, "la ".to_string()),
+                (7, "ciona?".to_string()),
+                (5, "ácil!".to_string()),
+            ]
         );
     }
 }
