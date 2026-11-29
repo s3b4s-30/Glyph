@@ -44,11 +44,17 @@ pub const COSTO_SUSTITUCION_LEJANA: f64 = 1.00;
 /// Costo de cruzar dos teclas consecutivas al escribir rápido (ej. `ahroa` -> `ahora`).
 pub const COSTO_TRANSPOSICION: f64 = 0.55;
 
-/// Costo de pulsar accidentalmente dos veces seguidas la misma letra (ej. `holaa` -> `hola`).
-pub const COSTO_LETRA_DUPLICADA: f64 = 0.55;
+/// Costo de pulsar accidentalmente dos veces seguidas la misma letra o omitir una letra doble (`rr`, `ee`, `cc`).
+pub const COSTO_LETRA_DUPLICADA: f64 = 0.45;
+
+/// Costo de borrar un carácter extra producido por rozar una tecla física vecina (`funbciona` -> `funciona`).
+pub const COSTO_ROCE_TECLA_VECINA: f64 = 0.50;
+
+/// Costo de invertir dos letras separadas por un carácter intermedio (`meroja` -> `mejora`).
+pub const COSTO_METATESIS_CERCANA: f64 = 0.72;
 
 /// Costo estándar de omitir o insertar un carácter no repetido.
-pub const COSTO_INSERCION_O_BORRADO: f64 = 0.90;
+pub const COSTO_INSERCION_O_BORRADO: f64 = 0.85;
 
 /// Devuelve el carácter base sin tilde ni diéresis para vocales del español,
 /// manteniendo diferenciada la letra `ñ` en el plano físico del teclado.
@@ -164,13 +170,21 @@ pub fn costo_sustitucion_qwerty(origen: char, destino: char) -> f64 {
         return COSTO_CAMBIO_TILDE;
     }
 
+    let costo_ortografico_espanol = match (base_origen, base_destino) {
+        ('b', 'v') | ('v', 'b') => Some(0.30),
+        ('s', 'z') | ('z', 's') | ('c', 'z') | ('z', 'c') | ('c', 's') | ('s', 'c') => Some(0.35),
+        ('g', 'j') | ('j', 'g') => Some(0.40),
+        ('y', 'i') | ('i', 'y') => Some(0.42),
+        _ => None,
+    };
+
     let recargo_diacritico = if diacritico_origen != diacritico_destino {
         0.10
     } else {
         0.0
     };
 
-    match (
+    let costo_fisico = match (
         coordenada_tecla_qwerty(base_origen),
         coordenada_tecla_qwerty(base_destino),
     ) {
@@ -185,13 +199,23 @@ pub fn costo_sustitucion_qwerty(origen: char, destino: char) -> f64 {
             }
         }
         _ => COSTO_SUSTITUCION_LEJANA,
+    };
+
+    match costo_ortografico_espanol {
+        Some(ortografico) => (ortografico + recargo_diacritico).min(costo_fisico),
+        None => costo_fisico,
     }
 }
 
-/// Calcula la distancia de edición Damerau-Levenshtein restringida y ponderada por
-/// geometría QWERTY entre una palabra escrita y una candidata del diccionario.
+#[must_use]
+fn son_teclas_vecinas_cercanas(a: char, b: char) -> bool {
+    distancia_fisica_teclas(a, b).is_some_and(|d| d <= 1.25)
+}
+
+/// Calcula la distancia de edición Damerau-Levenshtein extendida y ponderada por
+/// geometría QWERTY y ortografía del español entre una palabra escrita y una candidata.
 ///
-/// Utiliza tres filas deslizantes sobre la pila para palabras de hasta 31 caracteres
+/// Utiliza cuatro filas deslizantes sobre la pila para palabras de hasta 31 caracteres
 /// (cero asignaciones dinámicas de matriz en el camino crítico de escritura).
 #[must_use]
 pub fn distancia_edicion_qwerty(escrita: &str, candidata: &str) -> f64 {
@@ -229,6 +253,7 @@ pub fn distancia_edicion_qwerty(escrita: &str, candidata: &str) -> f64 {
             return (n as f64) * COSTO_INSERCION_O_BORRADO;
         }
 
+        let mut fila_trasantepenultima = [0.0_f64; CAPACIDAD_PILA + 1];
         let mut fila_antepenultima = [0.0_f64; CAPACIDAD_PILA + 1];
         let mut fila_anterior = [0.0_f64; CAPACIDAD_PILA + 1];
         let mut fila_actual = [0.0_f64; CAPACIDAD_PILA + 1];
@@ -245,10 +270,24 @@ pub fn distancia_edicion_qwerty(escrita: &str, candidata: &str) -> f64 {
             };
             fila_actual[0] = fila_anterior[0] + costo_borrado_borde;
 
+            let es_roce_vecino = (i > 1 && son_teclas_vecinas_cercanas(origen_pila[i - 1], origen_pila[i - 2]))
+                || (i < n && son_teclas_vecinas_cercanas(origen_pila[i - 1], origen_pila[i]));
+
             for j in 1..=m {
                 let costo_sust = costo_sustitucion_qwerty(origen_pila[i - 1], destino_pila[j - 1]);
                 let costo_borrado = if i > 1
                     && origen_pila[i - 1] == origen_pila[i - 2]
+                    && origen_pila[i - 1] == destino_pila[j - 1]
+                {
+                    COSTO_LETRA_DUPLICADA
+                } else if es_roce_vecino {
+                    COSTO_ROCE_TECLA_VECINA
+                } else {
+                    COSTO_INSERCION_O_BORRADO
+                };
+
+                let costo_insercion = if j > 1
+                    && destino_pila[j - 1] == destino_pila[j - 2]
                     && origen_pila[i - 1] == destino_pila[j - 1]
                 {
                     COSTO_LETRA_DUPLICADA
@@ -257,7 +296,7 @@ pub fn distancia_edicion_qwerty(escrita: &str, candidata: &str) -> f64 {
                 };
 
                 let eliminar = fila_anterior[j] + costo_borrado;
-                let insertar = fila_actual[j - 1] + COSTO_INSERCION_O_BORRADO;
+                let insertar = fila_actual[j - 1] + costo_insercion;
                 let sustituir = fila_anterior[j - 1] + costo_sust;
 
                 let mut mejor = eliminar.min(insertar).min(sustituir);
@@ -272,9 +311,21 @@ pub fn distancia_edicion_qwerty(escrita: &str, candidata: &str) -> f64 {
                     mejor = mejor.min(transponer);
                 }
 
+                if i > 2
+                    && j > 2
+                    && origen_pila[i - 1] == destino_pila[j - 3]
+                    && origen_pila[i - 2] == destino_pila[j - 2]
+                    && origen_pila[i - 3] == destino_pila[j - 1]
+                    && origen_pila[i - 1] != origen_pila[i - 3]
+                {
+                    let metatesis = fila_trasantepenultima[j - 3] + COSTO_METATESIS_CERCANA;
+                    mejor = mejor.min(metatesis);
+                }
+
                 fila_actual[j] = mejor;
             }
 
+            fila_trasantepenultima[..=m].copy_from_slice(&fila_antepenultima[..=m]);
             fila_antepenultima[..=m].copy_from_slice(&fila_anterior[..=m]);
             fila_anterior[..=m].copy_from_slice(&fila_actual[..=m]);
         }

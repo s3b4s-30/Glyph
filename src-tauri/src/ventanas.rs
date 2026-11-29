@@ -104,7 +104,7 @@ fn crear_popup_sin_foco(
         WebviewUrl::App("index.html?vista=popup".into()),
     )
     .title("Glyph")
-    .inner_size(240.0, 40.0)
+    .inner_size(340.0, 44.0)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)

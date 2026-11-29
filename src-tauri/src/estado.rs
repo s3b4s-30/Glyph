@@ -11,7 +11,7 @@ use crate::core::{
     AlmacenSqlite, ConfiguracionDecision, ConfiguracionSymSpell, ErrorNucleo, MotorAutocorreccion,
     SugerenciaTab,
 };
-use crate::lexico_inicial::LEXICO_ESPANOL_INICIAL;
+use crate::lexico_inicial::iterar_lexico_espanol_inicial;
 use crate::platform::MaterialNativo;
 
 const NOMBRE_ARCHIVO_SQLITE: &str = "glyph.sqlite";
@@ -115,7 +115,7 @@ impl EstadoAplicacion {
             almacen,
             ConfiguracionSymSpell::default(),
             ConfiguracionDecision::default(),
-            LEXICO_ESPANOL_INICIAL.iter().copied(),
+            iterar_lexico_espanol_inicial(),
         )?;
 
         Ok(Arc::new(Self {

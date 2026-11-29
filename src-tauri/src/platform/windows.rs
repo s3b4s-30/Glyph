@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -178,8 +179,26 @@ impl InyectorTexto for AdaptadorWindows {
         caracteres_a_borrar: usize,
         reemplazo: &str,
     ) -> Result<(), ErrorPlataforma> {
-        let lote = construir_lote_entradas_win32(caracteres_a_borrar, reemplazo);
-        enviar_lote_send_input(&lote)
+        if caracteres_a_borrar > 0 {
+            // Permite que la tecla delimitadora física (Espacio) termine de asentarse en la
+            // cola de mensajes de la aplicación activa antes de emitir los borrados VK_BACK.
+            thread::sleep(Duration::from_millis(12));
+            let lote_borrado = construir_lote_entradas_win32(caracteres_a_borrar, "");
+            enviar_lote_send_input(&lote_borrado)?;
+
+            if !reemplazo.is_empty() {
+                // Breve separación para que controles Chromium, Electron y WinUI 3 procesen
+                // el borrado antes de recibir las unidades UTF-16 KEYEVENTF_UNICODE.
+                thread::sleep(Duration::from_millis(8));
+            }
+        }
+
+        if !reemplazo.is_empty() {
+            let lote_texto = construir_lote_entradas_win32(0, reemplazo);
+            enviar_lote_send_input(&lote_texto)?;
+        }
+
+        Ok(())
     }
 
     fn insertar_texto(&self, texto: &str) -> Result<(), ErrorPlataforma> {
@@ -504,12 +523,13 @@ pub fn construir_lote_entradas_win32(caracteres_a_borrar: usize, texto: &str) ->
 
 fn crear_input_tecla_virtual(vk: u16, liberar: bool) -> INPUT {
     let dw_flags = if liberar { KEYEVENTF_KEYUP } else { 0 };
+    let scan_code = if vk == VK_BACK { 0x0E } else { 0 };
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
-                wScan: 0,
+                wScan: scan_code,
                 dwFlags: dw_flags,
                 time: 0,
                 dwExtraInfo: MARCA_EVENTO_GLYPH,

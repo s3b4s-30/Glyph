@@ -101,12 +101,18 @@ impl ProcesadorFlujoTeclado {
                     ..
                 } = resultado.decision
                 {
-                    // El espacio físico ya llegó a la aplicación activa: borramos palabra + espacio
-                    // e inyectamos la palabra corregida seguida de espacio en un solo lote.
-                    let total_a_borrar = original.chars().count() + 1;
-                    let texto_final = format!("{correccion} ");
-                    inyector.reemplazar_palabra(total_a_borrar, &texto_final)?;
-                    self.caracteres_restantes_correccion = texto_final.chars().count();
+                    // Solo borramos desde el primer carácter que difiere (+ 1 por el espacio físico),
+                    // reduciendo al mínimo las pulsaciones simuladas y evitando parpadeo en palabras largas.
+                    let prefijo_comun = caracteres_prefijo_comun_exacto(&original, &correccion);
+                    let letras_origen_restantes =
+                        original.chars().count().saturating_sub(prefijo_comun);
+                    let sufijo_correccion: String =
+                        correccion.chars().skip(prefijo_comun).collect();
+
+                    let total_a_borrar = letras_origen_restantes + 1;
+                    let texto_a_insertar = format!("{sufijo_correccion} ");
+                    inyector.reemplazar_palabra(total_a_borrar, &texto_a_insertar)?;
+                    self.caracteres_restantes_correccion = correccion.chars().count() + 1;
                 }
 
                 let prediccion_siguiente = motor.sugerir_tab("")?;
@@ -172,15 +178,17 @@ impl ProcesadorFlujoTeclado {
                 match sugerencia.modo {
                     ModoSugerenciaTab::CompletadoPalabraActual => {
                         let escrito = std::mem::take(&mut self.bufer_actual);
-                        if let Some(sufijo_exacto) = sugerencia.texto.strip_prefix(&escrito) {
-                            inyector.insertar_texto(&format!("{sufijo_exacto} "))?;
+                        let prefijo_comun =
+                            caracteres_prefijo_comun_exacto(&escrito, &sugerencia.texto);
+                        let borrar = escrito.chars().count().saturating_sub(prefijo_comun);
+                        let sufijo: String =
+                            sugerencia.texto.chars().skip(prefijo_comun).collect();
+                        let salida = format!("{sufijo} ");
+
+                        if borrar == 0 {
+                            inyector.insertar_texto(&salida)?;
                         } else {
-                            // Si la palabra completada añade una tilde en el tramo ya escrito
-                            // (ej. "murcie" -> "murciélago"), reemplaza la palabra entera limpia.
-                            inyector.reemplazar_palabra(
-                                escrito.chars().count(),
-                                &format!("{} ", sugerencia.texto),
-                            )?;
+                            inyector.reemplazar_palabra(borrar, &salida)?;
                         }
                     }
                     ModoSugerenciaTab::PrediccionSiguientePalabra => {
@@ -230,6 +238,13 @@ impl ProcesadorFlujoTeclado {
             None => ActualizacionPopup::Ocultar,
         }
     }
+}
+
+fn caracteres_prefijo_comun_exacto(a: &str, b: &str) -> usize {
+    a.chars()
+        .zip(b.chars())
+        .take_while(|(ca, cb)| ca == cb)
+        .count()
 }
 
 #[cfg(test)]
@@ -304,7 +319,7 @@ mod pruebas {
             .procesar_evento(EventoTeclado::Espacio, &mut motor, &inyector)
             .expect("procesar espacio");
 
-        assert_eq!(inyector.historial(), vec![(5, "hola ".to_string())]);
+        assert_eq!(inyector.historial(), vec![(4, "ola ".to_string())]);
 
         // 2. Escribir "much" -> debe activar AtomicBool para Tab ("muchas") e inyectar solo el sufijo "as "
         for c in ['m', 'u', 'c', 'h'] {
@@ -319,7 +334,7 @@ mod pruebas {
             .expect("aceptar con Tab");
         assert!(!bandera.load(Ordering::Acquire));
 
-        // 3. Escribir "murcie" + Tab -> como falta tilde en 'é', reemplaza los 6 caracteres por "murciélago "
+        // 3. Escribir "murcie" + Tab -> conserva "murci" intacto y solo reemplaza 'e' por "élago "
         for c in ['m', 'u', 'r', 'c', 'i', 'e'] {
             procesador
                 .procesar_evento(EventoTeclado::Caracter(c), &mut motor, &inyector)
@@ -334,9 +349,9 @@ mod pruebas {
         assert_eq!(
             inyector.historial(),
             vec![
-                (5, "hola ".to_string()),
+                (4, "ola ".to_string()),
                 (0, "as ".to_string()),
-                (6, "murciélago ".to_string()),
+                (1, "élago ".to_string()),
             ]
         );
     }
@@ -385,7 +400,7 @@ mod pruebas {
 
         assert_eq!(
             inyector.historial(),
-            vec![(6, "habla ".to_string()), (6, "había ".to_string())]
+            vec![(3, "la ".to_string()), (3, "ía ".to_string())]
         );
     }
 }

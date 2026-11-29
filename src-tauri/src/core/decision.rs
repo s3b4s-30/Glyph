@@ -98,9 +98,9 @@ impl Default for ConfiguracionDecision {
             longitud_minima_palabra: 2,
             longitud_minima_prefijo_tab: 2,
             costo_maximo_espacio: 1.15,
-            confianza_minima_espacio: 0.62,
-            margen_minimo_sin_ambiguedad: 0.08,
-            confianza_minima_tab: 0.35,
+            confianza_minima_espacio: 0.56,
+            margen_minimo_sin_ambiguedad: 0.06,
+            confianza_minima_tab: 0.32,
         }
     }
 }
@@ -191,16 +191,22 @@ impl MotorDecision {
             };
         }
 
+        let longitud_escrita = palabra_escrita.chars().count();
+        let costo_tope = costo_maximo_segun_longitud(
+            self.configuracion.costo_maximo_espacio,
+            longitud_escrita,
+        );
+
         let mut evaluadas: Vec<(&CandidataLexica, f64, f64)> = candidatas
             .iter()
             .filter_map(|candidata| {
                 let costo = distancia_edicion_qwerty(palabra_escrita, &candidata.palabra);
-                if costo <= 0.0 || costo > self.configuracion.costo_maximo_espacio {
+                if costo <= 0.0 || costo > costo_tope {
                     return None;
                 }
                 let confianza = calcular_confianza_espacio(
                     costo,
-                    self.configuracion.costo_maximo_espacio,
+                    costo_tope,
                     candidata.frecuencia,
                 );
                 Some((candidata, costo, confianza))
@@ -274,7 +280,11 @@ impl MotorDecision {
             .filter_map(|candidata| {
                 let cand_norm = normalizar_para_prefijo(&candidata.palabra);
                 let cand_len = candidata.palabra.chars().count();
-                if cand_len <= longitud_caracteres || !cand_norm.starts_with(&prefijo_norm) {
+                let misma_forma = misma_palabra_sin_mayusculas(&candidata.palabra, prefijo_actual);
+                if cand_len < longitud_caracteres
+                    || (cand_len == longitud_caracteres && misma_forma)
+                    || !cand_norm.starts_with(&prefijo_norm)
+                {
                     return None;
                 }
 
@@ -399,6 +409,15 @@ pub fn aplicar_patron_mayusculas(referencia_usuario: &str, destino: &str) -> Str
     }
 
     destino.chars().flat_map(char::to_lowercase).collect()
+}
+
+fn costo_maximo_segun_longitud(costo_base: f64, longitud_caracteres: usize) -> f64 {
+    match longitud_caracteres {
+        0..=3 => (costo_base * 0.65).max(0.70),
+        4 => costo_base,
+        5..=6 => costo_base * 1.18,
+        _ => costo_base * 1.42,
+    }
 }
 
 fn calcular_confianza_espacio(costo: f64, costo_maximo: f64, frecuencia: u64) -> f64 {

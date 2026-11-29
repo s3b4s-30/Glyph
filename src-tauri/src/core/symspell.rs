@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::decision::{
-    CandidataLexica, DecisionEspacio, MotorDecision, SugerenciaTab,
+    aplicar_patron_mayusculas, CandidataLexica, DecisionEspacio, ModoSugerenciaTab, MotorDecision,
+    SugerenciaTab,
 };
 use super::error::ErrorNucleo;
 use super::qwerty::{distancia_edicion_qwerty, normalizar_para_prefijo};
@@ -52,8 +53,8 @@ impl Default for ConfiguracionSymSpell {
         Self {
             distancia_maxima_edicion: 2,
             longitud_prefijo_indice: 8,
-            maximo_candidatas_espacio: 12,
-            maximo_candidatas_prefijo: 16,
+            maximo_candidatas_espacio: 20,
+            maximo_candidatas_prefijo: 48,
         }
     }
 }
@@ -373,6 +374,7 @@ impl IndiceSymSpell {
             return Vec::new();
         }
 
+        let limpio_minusculas: String = limpio.chars().flat_map(char::to_lowercase).collect();
         let mut candidatas: Vec<CandidataLexica> = Vec::new();
 
         for (clave, ids) in self
@@ -387,7 +389,12 @@ impl IndiceSymSpell {
                 let Some(entrada) = self.entradas.get(id as usize) else {
                     continue;
                 };
-                if entrada.longitud_caracteres <= longitud_prefijo {
+                if entrada.longitud_caracteres < longitud_prefijo {
+                    continue;
+                }
+                if entrada.longitud_caracteres == longitud_prefijo
+                    && entrada.palabra_minusculas == limpio_minusculas
+                {
                     continue;
                 }
                 candidatas.push(CandidataLexica::nueva(
@@ -421,7 +428,8 @@ impl IndiceSymSpell {
     }
 
     /// Punto de integración directa para obtener la sugerencia única de completado
-    /// en `Tab` mientras el usuario escribe una palabra.
+    /// en `Tab` mientras el usuario escribe una palabra (incluyendo respaldo tolerante
+    /// a errores ortográficos en palabras largas de 4 o más letras).
     #[must_use]
     pub fn sugerir_completado_tab(
         &self,
@@ -429,7 +437,84 @@ impl IndiceSymSpell {
         prefijo_actual: &str,
     ) -> Option<SugerenciaTab> {
         let candidatas = self.buscar_por_prefijo(prefijo_actual);
-        motor.evaluar_completado_tab(prefijo_actual, &candidatas)
+        if let Some(exacta_prefijo) = motor.evaluar_completado_tab(prefijo_actual, &candidatas) {
+            return Some(exacta_prefijo);
+        }
+
+        let limpio = prefijo_actual.trim();
+        let longitud = limpio.chars().count();
+        if longitud < 4 || self.contiene_palabra_exacta(limpio) {
+            return None;
+        }
+
+        if let DecisionEspacio::Reemplazar {
+            correccion,
+            confianza,
+            ..
+        } = self.evaluar_palabra_espacio(motor, limpio)
+        {
+            return Some(SugerenciaTab {
+                texto: correccion,
+                modo: ModoSugerenciaTab::CompletadoPalabraActual,
+                confianza,
+            });
+        }
+
+        self.buscar_completado_aproximado_largo(limpio, longitud)
+    }
+
+    fn buscar_completado_aproximado_largo(
+        &self,
+        prefijo_escrito: &str,
+        longitud_prefijo: usize,
+    ) -> Option<SugerenciaTab> {
+        let clave_norm = normalizar_para_prefijo(prefijo_escrito);
+        let recorte =
+            recortar_prefijo_caracteres(&clave_norm, self.configuracion.longitud_prefijo_indice);
+        let variantes = generar_variantes_borrado(&recorte, 1);
+
+        let mut ids_vistos = HashSet::new();
+        for var in &variantes {
+            if let Some(ids) = self.indice_borrados.get(var) {
+                for &id in ids {
+                    ids_vistos.insert(id);
+                }
+            }
+        }
+
+        let mejor = ids_vistos
+            .into_iter()
+            .filter_map(|id| {
+                let entrada = self.entradas.get(id as usize)?;
+                if entrada.longitud_caracteres <= longitud_prefijo {
+                    return None;
+                }
+                let dist = [
+                    longitud_prefijo.saturating_sub(1),
+                    longitud_prefijo,
+                    longitud_prefijo + 1,
+                ]
+                .into_iter()
+                .filter(|&k| k > 0 && k <= entrada.longitud_caracteres)
+                .map(|k| {
+                    let inicio_entrada = recortar_prefijo_caracteres(&entrada.palabra, k);
+                    distancia_edicion_qwerty(prefijo_escrito, &inicio_entrada)
+                })
+                .fold(f64::INFINITY, f64::min);
+
+                if dist > 0.90 {
+                    return None;
+                }
+                let puntaje = (1.0 - dist * 0.5) + ((entrada.frecuencia as f64 + 1.0).ln() / 40.0);
+                Some((entrada, puntaje))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+
+        Some(SugerenciaTab {
+            texto: aplicar_patron_mayusculas(prefijo_escrito, &mejor.0.palabra),
+            modo: ModoSugerenciaTab::CompletadoPalabraActual,
+            confianza: mejor.1.clamp(0.40, 0.95),
+        })
     }
 }
 
@@ -649,5 +734,64 @@ mod pruebas_rendimiento {
             promedio_micros < 2_000.0,
             "latencia promedio excesiva: {promedio_micros:.2} µs"
         );
+    }
+}
+
+#[cfg(test)]
+mod pruebas_casos_reales_espanol {
+    use super::*;
+    use crate::lexico_inicial::iterar_lexico_espanol_inicial;
+
+    #[test]
+    fn corrige_errores_reales_de_escritura_y_mantiene_tab_en_palabras_largas() {
+        let mut indice =
+            IndiceSymSpell::nuevo(ConfiguracionSymSpell::default()).expect("configuración válida");
+        indice.insertar_lote(iterar_lexico_espanol_inicial());
+        let motor = MotorDecision::default();
+
+        let casos_esperados = [
+            ("funbciona", "funciona"),
+            ("lagra", "larga"),
+            ("remplaza", "reemplaza"),
+            ("aroz", "arroz"),
+            ("meroja", "mejora"),
+            ("registerado", "registrado"),
+            ("gaurdado", "guardado"),
+            ("falzo", "falso"),
+            ("proposito", "propósito"),
+            ("escribi", "escribí"),
+            ("corrigio", "corrigió"),
+        ];
+
+        for (mal_escrita, esperada) in casos_esperados {
+            match indice.evaluar_palabra_espacio(&motor, mal_escrita) {
+                DecisionEspacio::Reemplazar { correccion, .. } => {
+                    assert_eq!(
+                        correccion, esperada,
+                        "para '{mal_escrita}' se esperaba '{esperada}', se obtuvo '{correccion}'"
+                    );
+                }
+                otra => panic!(
+                    "se esperaba autocorrección para '{mal_escrita}' -> '{esperada}', pero dio: {otra:?}"
+                ),
+            }
+        }
+
+        // Palabra larga bien escrita no se modifica
+        assert!(matches!(
+            indice.evaluar_palabra_espacio(&motor, "escritorio"),
+            DecisionEspacio::NoModificar { .. }
+        ));
+
+        // Tab sigue funcionando en palabras largas tanto en las últimas letras como con un desliz intermedio
+        let tab_larga = indice
+            .sugerir_completado_tab(&motor, "configuracion")
+            .expect("debe sugerir configuración con tilde al final");
+        assert_eq!(tab_larga.texto, "configuración");
+
+        let tab_con_typo = indice
+            .sugerir_completado_tab(&motor, "funbcio")
+            .expect("debe mantener sugerencia Tab aun con desliz intermedio");
+        assert!(tab_con_typo.texto.starts_with("funcion"));
     }
 }
