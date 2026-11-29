@@ -190,8 +190,102 @@ pub fn costo_sustitucion_qwerty(origen: char, destino: char) -> f64 {
 
 /// Calcula la distancia de edición Damerau-Levenshtein restringida y ponderada por
 /// geometría QWERTY entre una palabra escrita y una candidata del diccionario.
+///
+/// Utiliza tres filas deslizantes sobre la pila para palabras de hasta 31 caracteres
+/// (cero asignaciones dinámicas de matriz en el camino crítico de escritura).
 #[must_use]
 pub fn distancia_edicion_qwerty(escrita: &str, candidata: &str) -> f64 {
+    const CAPACIDAD_PILA: usize = 32;
+
+    let mut origen_pila = ['\0'; CAPACIDAD_PILA];
+    let mut destino_pila = ['\0'; CAPACIDAD_PILA];
+
+    let n_estimado = escrita.chars().count();
+    let m_estimado = candidata.chars().count();
+
+    if n_estimado < CAPACIDAD_PILA && m_estimado < CAPACIDAD_PILA {
+        let mut n = 0;
+        for c in escrita.chars().flat_map(char::to_lowercase) {
+            if n >= CAPACIDAD_PILA {
+                return distancia_edicion_qwerty_heap(escrita, candidata);
+            }
+            origen_pila[n] = c;
+            n += 1;
+        }
+
+        let mut m = 0;
+        for c in candidata.chars().flat_map(char::to_lowercase) {
+            if m >= CAPACIDAD_PILA {
+                return distancia_edicion_qwerty_heap(escrita, candidata);
+            }
+            destino_pila[m] = c;
+            m += 1;
+        }
+
+        if n == 0 {
+            return (m as f64) * COSTO_INSERCION_O_BORRADO;
+        }
+        if m == 0 {
+            return (n as f64) * COSTO_INSERCION_O_BORRADO;
+        }
+
+        let mut fila_antepenultima = [0.0_f64; CAPACIDAD_PILA + 1];
+        let mut fila_anterior = [0.0_f64; CAPACIDAD_PILA + 1];
+        let mut fila_actual = [0.0_f64; CAPACIDAD_PILA + 1];
+
+        for (j, celda) in fila_anterior.iter_mut().enumerate().take(m + 1).skip(1) {
+            *celda = (j as f64) * COSTO_INSERCION_O_BORRADO;
+        }
+
+        for i in 1..=n {
+            let costo_borrado_borde = if i > 1 && origen_pila[i - 1] == origen_pila[i - 2] {
+                COSTO_LETRA_DUPLICADA
+            } else {
+                COSTO_INSERCION_O_BORRADO
+            };
+            fila_actual[0] = fila_anterior[0] + costo_borrado_borde;
+
+            for j in 1..=m {
+                let costo_sust = costo_sustitucion_qwerty(origen_pila[i - 1], destino_pila[j - 1]);
+                let costo_borrado = if i > 1
+                    && origen_pila[i - 1] == origen_pila[i - 2]
+                    && origen_pila[i - 1] == destino_pila[j - 1]
+                {
+                    COSTO_LETRA_DUPLICADA
+                } else {
+                    COSTO_INSERCION_O_BORRADO
+                };
+
+                let eliminar = fila_anterior[j] + costo_borrado;
+                let insertar = fila_actual[j - 1] + COSTO_INSERCION_O_BORRADO;
+                let sustituir = fila_anterior[j - 1] + costo_sust;
+
+                let mut mejor = eliminar.min(insertar).min(sustituir);
+
+                if i > 1
+                    && j > 1
+                    && origen_pila[i - 1] == destino_pila[j - 2]
+                    && origen_pila[i - 2] == destino_pila[j - 1]
+                    && origen_pila[i - 1] != origen_pila[i - 2]
+                {
+                    let transponer = fila_antepenultima[j - 2] + COSTO_TRANSPOSICION;
+                    mejor = mejor.min(transponer);
+                }
+
+                fila_actual[j] = mejor;
+            }
+
+            fila_antepenultima[..=m].copy_from_slice(&fila_anterior[..=m]);
+            fila_anterior[..=m].copy_from_slice(&fila_actual[..=m]);
+        }
+
+        return fila_anterior[m];
+    }
+
+    distancia_edicion_qwerty_heap(escrita, candidata)
+}
+
+fn distancia_edicion_qwerty_heap(escrita: &str, candidata: &str) -> f64 {
     let origen: Vec<char> = escrita.chars().flat_map(char::to_lowercase).collect();
     let destino: Vec<char> = candidata.chars().flat_map(char::to_lowercase).collect();
 

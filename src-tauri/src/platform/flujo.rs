@@ -211,11 +211,20 @@ impl ProcesadorFlujoTeclado {
         let activa = nueva.is_some();
         self.bandera_tab_activa.store(activa, Ordering::Release);
 
-        if self.sugerencia_visible == nueva {
+        let misma_presentacion = match (&self.sugerencia_visible, &nueva) {
+            (None, None) => true,
+            (Some(actual), Some(entrante)) => {
+                actual.texto == entrante.texto && actual.modo == entrante.modo
+            }
+            _ => false,
+        };
+
+        self.sugerencia_visible.clone_from(&nueva);
+
+        if misma_presentacion {
             return ActualizacionPopup::SinCambios;
         }
 
-        self.sugerencia_visible.clone_from(&nueva);
         match nueva {
             Some(sugerencia) => ActualizacionPopup::Mostrar(sugerencia),
             None => ActualizacionPopup::Ocultar,
@@ -378,5 +387,54 @@ mod pruebas {
             inyector.historial(),
             vec![(6, "habla ".to_string()), (6, "había ".to_string())]
         );
+    }
+}
+
+#[cfg(test)]
+mod pruebas_deduplicacion_ipc {
+    use super::*;
+    use crate::core::{AlmacenSqlite, ConfiguracionDecision, ConfiguracionSymSpell};
+
+    struct InyectorNulo;
+    impl InyectorTexto for InyectorNulo {
+        fn reemplazar_palabra(&self, _: usize, _: &str) -> Result<(), ErrorPlataforma> {
+            Ok(())
+        }
+        fn insertar_texto(&self, _: &str) -> Result<(), ErrorPlataforma> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn evita_reemitir_eventos_ipc_cuando_la_sugerencia_tab_no_cambia() {
+        let almacen = AlmacenSqlite::abrir_en_memoria().expect("SQLite en memoria");
+        let mut motor = MotorAutocorreccion::nuevo(
+            almacen,
+            ConfiguracionSymSpell::default(),
+            ConfiguracionDecision::default(),
+            [("murciélago", 8_000)],
+        )
+        .expect("motor");
+
+        let bandera = Arc::new(AtomicBool::new(false));
+        let mut procesador = ProcesadorFlujoTeclado::nuevo(bandera);
+        let inyector = InyectorNulo;
+
+        // "mu" -> primera vez que aparece "murciélago": emite Mostrar
+        let _ = procesador
+            .procesar_evento(EventoTeclado::Caracter('m'), &mut motor, &inyector)
+            .expect("m");
+        let r_mu = procesador
+            .procesar_evento(EventoTeclado::Caracter('u'), &mut motor, &inyector)
+            .expect("u");
+        assert!(matches!(r_mu, ActualizacionPopup::Mostrar(_)));
+
+        // "mur", "murc", "murci" siguen apuntando a la misma palabra "murciélago": SinCambios (0 IPC extra)
+        for letra in ['r', 'c', 'i'] {
+            let actualizacion = procesador
+                .procesar_evento(EventoTeclado::Caracter(letra), &mut motor, &inyector)
+                .expect("letra intermedia");
+            assert_eq!(actualizacion, ActualizacionPopup::SinCambios);
+        }
     }
 }

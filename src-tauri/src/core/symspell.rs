@@ -598,3 +598,56 @@ mod pruebas {
         assert!(indice.sugerir_completado_tab(&motor, "murciélago").is_none());
     }
 }
+
+#[cfg(test)]
+mod pruebas_rendimiento {
+    use super::*;
+    use crate::lexico_inicial::LEXICO_ESPANOL_INICIAL;
+    use std::time::Instant;
+
+    #[test]
+    fn cumple_presupuesto_latencia_submilisegundo_en_escala() {
+        let mut indice =
+            IndiceSymSpell::nuevo(ConfiguracionSymSpell::default()).expect("configuración válida");
+        indice.insertar_lote(LEXICO_ESPANOL_INICIAL.iter().copied());
+
+        // Ampliamos el índice con 2,000 términos sintéticos adicionales para medir bajo carga
+        for idx in 0..2_000_u64 {
+            let palabra = format!("termino_prueba_{idx}");
+            indice.insertar_palabra(&palabra, 100 + (idx % 500));
+        }
+
+        let motor = MotorDecision::default();
+        let entradas = [
+            "hpla",
+            "cancion",
+            "arqitectura",
+            "espanol",
+            "ahroa",
+            "caxa",
+            "configuracion",
+            "tambien",
+        ];
+
+        let inicio = Instant::now();
+        let iteraciones = 400_usize;
+        for i in 0..iteraciones {
+            let muestra = entradas[i % entradas.len()];
+            let _ = indice.evaluar_palabra_espacio(&motor, muestra);
+            let _ = indice.sugerir_completado_tab(&motor, "config");
+        }
+        let duracion = inicio.elapsed();
+        let promedio_micros = duracion.as_secs_f64() * 1_000_000.0 / (iteraciones as f64);
+
+        println!(
+            "[MÉTRICA GLYPH] {iteraciones} ciclos (Espacio + Tab) en {:.2?} -> promedio {:.2} µs/ciclo",
+            duracion, promedio_micros
+        );
+
+        // Incluso sin optimizaciones (debug), debe mantenerse holgadamente bajo 2,000 µs (2 ms).
+        assert!(
+            promedio_micros < 2_000.0,
+            "latencia promedio excesiva: {promedio_micros:.2} µs"
+        );
+    }
+}
